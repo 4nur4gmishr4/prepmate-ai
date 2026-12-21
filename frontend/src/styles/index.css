@@ -1,0 +1,161 @@
+
+@font-face {
+  font-family: 'Aerodome';
+  src: url('../assets/Aerodome-Regular.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .font-aerodome {
+    font-family: 'Aerodome', sans-serif;
+  }
+}
+
+@layer base {
+  :root {
+    --color-primary: #0a0a0a;
+    --color-primary-rgb: 10, 10, 10;
+    --color-on-primary: #ffffff;
+    --color-secondary: #6b6b6b;
+    --color-on-secondary: #ffffff;
+    --color-surface: #ffffff;
+    --color-on-surface: #0a0a0a;
+    --color-background: #ffffff;
+    --color-on-background: #0a0a0a;
+    --color-outline: #e5e5e5;
+    --color-outline-variant: #efefef;
+    --color-surface-container-low: #fafafa;
+    --color-surface-container: #f5f5f5;
+    --color-surface-container-high: #ededed;
+    --color-surface-container-highest: #e3e3e3;
+    --color-surface-container-lowest: #fafafa;
+    --color-error: #d32f2f;
+    --color-on-error: #ffffff;
+    --color-error-container: #ffe6e6;
+    --color-on-error-container: #7a0000;
+    --color-card-bg: #ffffff;
+    --color-card-border: #e5e5e5;
+    --spacing-navbar-h: 72px;
+  }
+
+  .dark {
+    --color-primary: #f5f5f5;
+    --color-primary-rgb: 245, 245, 245;
+    --color-on-primary: #0a0a0a;
+    --color-secondary: #9a9a9a;
+    --color-on-secondary: #0a0a0a;
+    --color-surface: #0a0a0a;
+    --color-on-surface: #f5f5f5;
+    --color-background: #050505;
+    --color-on-background: #f5f5f5;
+    --color-outline: #2a2a2a;
+    --color-outline-variant: #1c1c1c;
+    --color-surface-container-low: #0f0f0f;
+    --color-surface-container: #161616;
+    --color-surface-container-high: #1f1f1f;
+    --color-surface-container-highest: #2a2a2a;
+    --color-surface-container-lowest: #0a0a0a;
+    --color-error: #ff6b6b;
+    --color-on-error: #4a0000;
+    --color-error-container: #4a0000;
+    --color-on-error-container: #ffe6e6;
+    --color-card-bg: #161616;
+    --color-card-border: #2a2a2a;
+  }
+
+  * {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--color-background);
+    color: var(--color-on-background);
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    font-variation-settings: 'wght' 400;
+    transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-display {
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.03em;
+    font-feature-settings: 'cv11';
+  }
+
+  ::selection {
+    background-color: var(--color-primary);
+    color: var(--color-on-primary);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+@layer utilities {
+  .animate-voice-bar {
+    animation: voice-bar 1s infinite ease-in-out;
+  }
+
+  .shadow-premium {
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  }
+}
+
+@keyframes voice-bar {
+  0%, 100% { height: 4px; }
+  50% { height: 18px; }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.5s ease-out forwards;
+}
+
+@keyframes slideDown {
+  from { transform: translate3d(0, -100%, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+
+.animate-slide-down {
+  animation: slideDown 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes slideUp {
+  from { transform: translate3d(0, 20px, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes scaleIn {
+  from { transform: scale3d(0.95, 0.95, 1); opacity: 0; }
+  to { transform: scale3d(1, 1, 1); opacity: 1; }
+}
+
+.animate-scale-in {
+  animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
