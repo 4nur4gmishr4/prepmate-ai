@@ -9,6 +9,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 venv/
+.venv/
 env/
 .env/
 
@@ -17,11 +18,28 @@ env/
 .env.*
 !.env.example
 firebase-service-account.json
+*.pem
+*.key
+*.p12
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
 prepmate.db
 
 # Uploads
 uploads/
 backend/uploads/
+
+# Generated verification artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+coverage/
+playwright-report/
+test-results/
+*.log
 
 # OS
 .DS_Store
@@ -34,3 +52,6 @@ desktop.ini
 *.swp
 *.swo
 build_log.txt
+
+# Local caches
+.cache/

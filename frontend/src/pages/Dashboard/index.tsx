@@ -1,146 +1,134 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, Variants } from 'framer-motion';
 import { useAuthStore } from '../../store/authStore';
-import { useInterviewStore } from '../../store/interviewStore';
-import NeuralLoader from '../../components/common/NeuralLoader';
-
-const containerVariants: Variants = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.1 }
-  }
-};
-
-const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
-};
+import { analyticsAPI } from '../../api/client';
+import { completedOnly, History } from '../../components/common/History';
+import {
+  PageHeading,
+  Panel,
+  Metric,
+  Loading,
+  Notice,
+  Icon,
+  duration,
+  useRequest,
+} from '../../components/common/Workbench';
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
-  const { sessions, fetchSessions, loading } = useInterviewStore();
-
-  useEffect(() => {
-    fetchSessions();
-  }, [fetchSessions]);
-
-  const firstName = user?.firstName || 'there';
-  const totalSessions = sessions.length;
-  const avgScore = totalSessions > 0
-    ? Math.round(sessions.reduce((sum, s) => sum + (s.score || 0), 0) / totalSessions)
-    : 0;
-
+  const { value, loading, error, retry } = useRequest(
+    () => analyticsAPI.getHistory().then((r) => completedOnly(r.data)),
+    [user?.id],
+  );
+  const sessions = value ?? [],
+    avg = sessions.length
+      ? Math.round(sessions.reduce((a, s) => a + (s.score ?? 0), 0) / sessions.length)
+      : null;
+  const best = sessions.length ? Math.round(Math.max(...sessions.map((s) => s.score ?? 0))) : null;
   return (
-    <motion.div 
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-      className="w-full flex flex-col gap-lg md:gap-xl"
-    >
-      {/* Breadcrumb + Greeting */}
-      <motion.section variants={itemVariants} className="flex flex-col gap-xs">
-        <div className="flex items-center gap-xs mb-xs">
-          <Link to="/" className="flex items-center gap-xs text-[11px] font-label-bold text-secondary hover:text-primary transition-colors uppercase tracking-widest">
-            <span className="material-symbols-outlined text-[14px]">home</span>
-            Home
+    <>
+      <PageHeading
+        kicker="Your workspace"
+        title={`Ready, ${user?.firstName || 'friend'}?`}
+        description="A focused place to prepare, practice and review the work you've done."
+        action={
+          <Link className="button" to="/interview/setup">
+            Start practice <Icon name="arrow" />
           </Link>
-          <span className="material-symbols-outlined text-[14px] text-secondary">chevron_right</span>
-          <span className="text-[11px] font-label-bold text-primary uppercase tracking-widest">Dashboard</span>
-        </div>
-        <h1 className="font-display text-headline-lg md:text-display text-primary leading-none tracking-tighter">Welcome back, {firstName}</h1>
-        <p className="font-body-md md:text-body-lg text-secondary">Here is an overview of your interview preparation progress and recent activity.</p>
-      </motion.section>
-
-      {/* Main Stacked Pebble Cards */}
-      <div className="flex flex-col gap-sm md:gap-md">
-        
-        {/* Readiness Score Pebble */}
-        <motion.article variants={itemVariants} className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-lg md:p-xl lg:p-container-padding flex flex-col gap-md md:gap-lg group hover:border-primary transition-colors min-h-[220px] md:min-h-[280px]">
-          <div className="flex justify-between items-start">
-            <h2 className="font-headline-sm md:text-headline-md text-primary">Your Overall Score</h2>
-            <span className="material-symbols-outlined text-[20px] md:text-[24px] text-secondary group-hover:text-primary transition-colors">trending_up</span>
-          </div>
-          <div className="flex items-end gap-sm">
-            <span className="font-display text-[56px] md:text-[72px] text-primary font-bold tracking-tighter leading-none">{loading ? '—' : avgScore}</span>
-            <span className="font-headline-sm md:text-headline-md text-secondary leading-none pb-1 md:pb-2">%</span>
-          </div>
-          <p className="font-body-sm md:text-body-md text-secondary leading-relaxed">
-            This is your average score across all your practice sessions. Based on your last {totalSessions} practice interviews, you are performing at an {avgScore >= 80 ? 'excellent' : avgScore >= 60 ? 'good' : 'developing'} level.
-          </p>
-        </motion.article>
-
-        {/* Action Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-sm md:gap-md">
-          <motion.div variants={itemVariants}>
-            <Link to="/interview/setup" className="h-full bg-primary text-on-primary rounded-pebble p-lg md:p-lg md:p-xl lg:p-container-padding flex flex-col gap-md md:gap-lg group active:scale-[0.98] transition-transform">
-              <div className="flex justify-between items-start">
-                <div className="flex flex-col gap-xs">
-                  <span className="font-label-bold text-label-sm text-on-primary/60 uppercase tracking-widest">Quick Start</span>
-                  <h2 className="font-headline-sm md:text-headline-md">Practice Interview</h2>
-                </div>
-                <span className="material-symbols-outlined text-[20px] md:text-[24px] opacity-60">track_changes</span>
-              </div>
-              <p className="font-body-sm md:text-body-md opacity-80 flex-grow">Start a new practice session with realistic interview questions tailored to your target role and company.</p>
-              <button className="mt-sm w-full bg-surface-container-lowest text-primary font-label-bold text-label-bold py-sm md:py-md px-lg rounded-pebble flex items-center justify-center gap-sm transition-all group-hover:shadow-lg">
-                <span>Start Practice</span>
-                <span className="material-symbols-outlined text-[16px] md:text-[18px] group-hover:translate-x-1 transition-transform">arrow_forward</span>
-              </button>
+        }
+      />
+      <div className="metric-grid">
+        <Metric
+          label="Recent sessions"
+          value={loading ? '…' : error ? '—' : sessions.length}
+          detail="Completed interviews in recent history"
+        />
+        <Metric
+          label="Average score"
+          value={avg === null ? '—' : avg + ' / 100'}
+          detail="Generated practice feedback"
+        />
+        <Metric
+          label="Best recent score"
+          value={best === null ? '—' : best + ' / 100'}
+          detail="From completed practice sessions"
+        />
+      </div>
+      <div className="grid-two">
+        <Panel
+          title="Recent practice"
+          note="Review the feedback from each completed session."
+          action={
+            <Link to="/analytics" className="text-link">
+              All progress
             </Link>
-          </motion.div>
-
-          <motion.div variants={itemVariants}>
-            <Link to="/resume" className="h-full bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-lg md:p-xl lg:p-container-padding flex flex-col gap-md md:gap-lg group hover:border-primary transition-all active:scale-[0.98]">
-              <div className="flex justify-between items-start">
-                <div className="flex flex-col gap-xs">
-                  <span className="font-label-bold text-label-sm text-secondary uppercase tracking-widest">Tools</span>
-                  <h2 className="font-headline-sm md:text-headline-md text-primary">Resume Review</h2>
-                </div>
-                <span className="material-symbols-outlined text-[20px] md:text-[24px] text-secondary group-hover:text-primary transition-colors">history</span>
-              </div>
-              <p className="font-body-sm md:text-body-md text-secondary flex-grow">Upload your resume to get detailed feedback on how to improve it for your job applications.</p>
-              <button className="mt-sm w-full bg-surface-container-lowest text-primary font-label-bold text-label-bold py-sm md:py-md px-lg rounded-pebble flex items-center justify-center gap-sm border border-outline-variant transition-all group-hover:bg-primary group-hover:text-on-primary">
-                <span>Upload Resume</span>
-                <span className="material-symbols-outlined text-[16px] md:text-[18px] group-hover:translate-x-1 transition-transform">chevron_right</span>
-              </button>
-            </Link>
-          </motion.div>
-        </div>
-
-        {/* History Section */}
-        <motion.section variants={itemVariants} className="mt-md md:mt-lg">
-          <div className="flex items-center justify-between border-b border-outline-variant pb-sm md:pb-md mb-md md:mb-lg">
-            <h2 className="font-headline-sm md:text-headline-md text-primary">Recent Operations</h2>
-            <Link to="/analytics" className="font-label-bold text-[10px] text-secondary hover:text-primary uppercase tracking-widest transition-colors">View All</Link>
-          </div>
-
+          }
+        >
           {loading ? (
-            <div className="py-lg md:py-xl">
-              <NeuralLoader message="Synchronizing Profile..." />
-            </div>
-          ) : totalSessions === 0 ? (
-            <div className="py-12 md:py-24 text-center border-2 border-dashed border-outline-variant rounded-pebble">
-              <p className="font-body-sm md:text-body-md text-secondary">No historical data found in your neural profile.</p>
+            <Loading label="Loading sessions…" />
+          ) : error ? (
+            <div className="stack">
+              <Notice kind="error">{error}</Notice>
+              <button className="button secondary" onClick={retry}>
+                Retry
+              </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-sm md:gap-md">
-              {sessions.slice(0, 3).map((session) => (
-                <Link key={session.id} to={`/feedback/${session.id}`} className="bg-surface-container-low border border-outline-variant rounded-pebble p-md md:p-lg hover:border-primary transition-all active:scale-[0.98]">
-                  <div className="flex justify-between items-start mb-sm md:mb-lg">
-                    <div className="p-2 rounded-pebble bg-surface-container-lowest border border-outline-variant text-primary">
-                      <span className="material-symbols-outlined text-[12px] text-success">verified_user</span>
-                    </div>
-                    <span className="font-display text-[24px] md:text-[28px] tracking-tighter font-bold text-primary leading-none">{session.score}%</span>
+            <History sessions={sessions.slice(0, 5)} />
+          )}
+        </Panel>
+        <div className="stack">
+          <Panel title="What would you like to work on?">
+            <div className="action-list">
+              {(
+                [
+                  {
+                    link: '/interview/setup',
+                    name: 'Practice interview',
+                    desc: 'Role-specific questions and feedback.',
+                    icon: 'practice',
+                  },
+                  {
+                    link: '/resume',
+                    name: 'Review resume',
+                    desc: 'Skills, structure and job comparison.',
+                    icon: 'document',
+                  },
+                  {
+                    link: '/company-prep',
+                    name: 'Company preparation',
+                    desc: 'Generate a focused practice brief.',
+                    icon: 'briefcase',
+                  },
+                ] as const
+              ).map((a) => (
+                <Link key={a.link} className="action-item" to={a.link}>
+                  <span className="action-icon">
+                    <Icon name={a.icon} />
+                  </span>
+                  <div>
+                    <strong>{a.name}</strong>
+                    <p>{a.desc}</p>
                   </div>
-                  <h4 className="font-label-bold text-label-sm md:text-sm text-primary mb-1 truncate">{session.role}</h4>
-                  <p className="font-label-bold text-[9px] md:text-[10px] text-secondary uppercase tracking-widest truncate">{session.company}</p>
+                  <Icon name="chevron" size={15} />
                 </Link>
               ))}
             </div>
-          )}
-        </motion.section>
+          </Panel>
+          <Panel title="Time in recent practice">
+            <div style={{ font: '400 34px var(--display)', color: 'var(--accent)' }}>
+              {loading || error
+                ? '—'
+                : duration(
+                    sessions.reduce(
+                      (n, s) => n + (Number.isFinite(s.duration) ? s.duration : 0),
+                      0,
+                    ),
+                  )}
+            </div>
+            <p className="helper">From recorded answers in completed sessions.</p>
+          </Panel>
+        </div>
       </div>
-    </motion.div>
+    </>
   );
 }

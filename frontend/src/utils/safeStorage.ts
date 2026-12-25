@@ -1,63 +1,47 @@
-/**
- * Safe localStorage wrapper that handles:
- * - Safari Private Mode (QuotaExceededError on setItem)
- * - Embedded WebViews (SecurityError on any access)
- * - SSR environments (no window/localStorage)
- */
+import type { PersistStorage } from 'zustand/middleware';
 
-function isLocalStorageAvailable(): boolean {
+// Browser storage can be blocked, become full, or become available again later.
+function getStorage(scope: 'local' | 'session'): Storage | null {
   try {
-    const key = '__prepmate_storage_test__';
-    localStorage.setItem(key, '1');
-    localStorage.removeItem(key);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const storageAvailable = typeof window !== 'undefined' && isLocalStorageAvailable();
-
-export function safeGetItem(key: string): string | null {
-  if (!storageAvailable) return null;
-  try {
-    return localStorage.getItem(key);
+    return typeof window === 'undefined' ? null : scope === 'local' ? window.localStorage : window.sessionStorage;
   } catch {
     return null;
   }
 }
 
-export function safeSetItem(key: string, value: string): void {
-  if (!storageAvailable) return;
-  try {
-    localStorage.setItem(key, value);
-  } catch (e) {
-    console.warn('[PrepMate] localStorage.setItem failed:', e);
-  }
+export function safeGetItem(key: string, scope: 'local' | 'session' = 'local'): string | null {
+  try { return getStorage(scope)?.getItem(key) ?? null; } catch { return null; }
 }
 
-export function safeRemoveItem(key: string): void {
-  if (!storageAvailable) return;
+export function safeSetItem(key: string, value: string, scope: 'local' | 'session' = 'local'): void {
+  try { getStorage(scope)?.setItem(key, value); } catch { /* In-memory state remains authoritative. */ }
+}
+
+export function safeRemoveItem(key: string, scope: 'local' | 'session' = 'local'): void {
+  try { getStorage(scope)?.removeItem(key); } catch { /* Private-mode storage can reject deletion. */ }
+}
+
+export function safeReadJSON(key: string, scope: 'local' | 'session' = 'local'): unknown {
+  const raw = safeGetItem(key, scope);
+  if (raw === null) return null;
   try {
-    localStorage.removeItem(key);
+    return JSON.parse(raw);
   } catch {
-    // Silently ignore
+    safeRemoveItem(key, scope);
+    return null;
   }
 }
 
-/**
- * Creates a Zustand-compatible storage adapter with full error handling.
- * Use this in any Zustand `persist` config to avoid crashes in private browsing.
- */
-export const safeStorage = {
-  getItem: (name: string) => {
-    const val = safeGetItem(name);
-    return val ? JSON.parse(val) : null;
+export const safeStorage: PersistStorage<any> = {
+  getItem: (key) => {
+    const data = safeReadJSON(key);
+    if (data && typeof data === 'object' && 'state' in data) {
+      return data as { state: any; version?: number };
+    }
+    return null;
   },
-  setItem: (name: string, value: unknown) => {
-    safeSetItem(name, JSON.stringify(value));
+  setItem: (key, value) => {
+    try { safeSetItem(key, JSON.stringify(value)); } catch { /* Nonserializable state is not persisted. */ }
   },
-  removeItem: (name: string) => {
-    safeRemoveItem(name);
-  },
+  removeItem: (key) => safeRemoveItem(key),
 };

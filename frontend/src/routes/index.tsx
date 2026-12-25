@@ -1,295 +1,227 @@
+import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Outlet } from 'react-router-dom';
+import Navbar from '../components/common/Navbar';
+import Footer from '../components/common/Footer';
+import ScrollToTop from '../components/common/ScrollToTop';
+import ToastContainer from '../components/common/ToastContainer';
+import { Loading } from '../components/common/Workbench';
 import AppLayout from '../layouts/AppLayout';
 import AuthLayout from '../layouts/AuthLayout';
 import InterviewLayout from '../layouts/InterviewLayout';
-import ToastContainer from '../components/common/ToastContainer';
-import Navbar from '../components/common/Navbar';
-import Footer from '../components/common/Footer';
-
-import LandingPage from '../pages/Landing';
-import LoginPage from '../pages/Auth/Login';
-import SignupPage from '../pages/Auth/Signup';
-import DashboardPage from '../pages/Dashboard';
-import ResumeUploadPage from '../pages/ResumeUpload';
-import InterviewSetupPage from '../pages/InterviewSetup';
-import MockInterviewPage from '../pages/MockInterview';
-import FeedbackPage from '../pages/Feedback';
-import AnalyticsPage from '../pages/Analytics';
-import SettingsPage from '../pages/Settings';
-import CompanyPrepPage from '../pages/CompanyPrep';
+import Landing from '../pages/Landing';
 import StaticPage from '../pages/Static';
-import ForgotPasswordPage from '../pages/Auth/ForgotPassword';
-import NotFoundPage from '../pages/NotFound';
+import NotFound from '../pages/NotFound';
 
-const TERMS_CONTENT = `Welcome to PrepMate AI! These Terms and Conditions outline the rules, regulations, and guidelines for using our website and services. By accessing or using our platform, you agree to be bound by these Terms.
+const Login = lazy(() => import('../pages/Auth/Login')),
+  Signup = lazy(() => import('../pages/Auth/Signup')),
+  Forgot = lazy(() => import('../pages/Auth/ForgotPassword'));
+const Dashboard = lazy(() => import('../pages/Dashboard')),
+  Resume = lazy(() => import('../pages/ResumeUpload')),
+  Setup = lazy(() => import('../pages/InterviewSetup')),
+  Mock = lazy(() => import('../pages/MockInterview')),
+  Feedback = lazy(() => import('../pages/Feedback')),
+  Analytics = lazy(() => import('../pages/Analytics')),
+  Settings = lazy(() => import('../pages/Settings')),
+  Company = lazy(() => import('../pages/CompanyPrep'));
 
-1. Acceptance of Terms
-By creating an account, accessing the platform, or utilizing any of our features, you expressly agree to comply with these terms. If you do not agree with any part of these terms, you must immediately discontinue the use of our services. These terms form a legally binding agreement between you and PrepMate AI.
+const staticPages = [
+  [
+    'terms',
+    'Terms of service',
+    `Roundcraft is a practice and educational tool. It cannot guarantee employment, an interview outcome, or the correctness of generated content.
 
-2. Description of Service
-PrepMate AI is an advanced, AI-driven interview preparation platform designed to simulate real-world technical and behavioral interviews. We offer features such as resume analysis, skill extraction, customized mock interview sessions, real-time voice interaction, and comprehensive feedback reports. Our services are intended solely for educational and preparatory purposes. We do not guarantee employment, job offers, or specific performance outcomes in actual interviews.
+1. Accounts
+Use accurate information, protect your password and account credentials, and notify the maintainer if you believe your account has been compromised.
 
-3. User Accounts and Responsibilities
-To unlock the full potential of our platform, you are required to register for an account. You agree to:
-- Provide accurate, current, and complete information during registration.
-- Maintain the security of your password and account credentials.
-- Take full responsibility for all activities that occur under your account.
-- Notify us immediately of any unauthorized use or suspected security breach.
+2. Acceptable use
+Do not disrupt the service, upload malicious files, or use Roundcraft for unlawful purposes. Do not submit confidential third-party information or content you do not have permission to share.
 
-4. Acceptable Use and Platform Integrity
-We strive to maintain a safe and productive environment. You agree not to:
-- Use the platform for any unlawful, misleading, or fraudulent purpose.
-- Upload viruses, malicious code, or attempt to disable, overburden, or impair the proper working of the platform.
-- Scrape, data-mine, or automatically collect information from our services without explicit permission.
-- Attempt to reverse engineer, decompile, or bypass the AI orchestration and fallback stack.
-Any violation may result in immediate suspension or termination of your account without notice.
+3. Your content and intellectual property
+Your resumes and practice responses remain yours. You authorize the service to process the content you submit for requested features. Existing software and design rights are retained by their respective owners.
 
-5. Intellectual Property Rights
-All proprietary content, software architecture, UI/UX designs (including our unique "pebble" design system), logos, and documentation belong exclusively to PrepMate AI. Your personal data, uploaded resumes, and interview responses remain your intellectual property. By uploading your resume, you grant us a temporary, limited license to process the document solely to provide our AI analysis services.
+4. Practice results
+Generated suggestions and scores are not professional recruiting decisions or independently verified facts. The service is provided as available; features may change or be unavailable.`,
+  ],
+  [
+    'privacy',
+    'Privacy and your data',
+    `Roundcraft processes the information you choose to enter. Review the explanation below before uploading a resume or submitting practice answers.
 
-6. Modifications to the Service and Terms
-We are constantly improving PrepMate AI. We reserve the right to modify, suspend, or discontinue any feature or part of the service at any time. We may also update these Terms periodically. Continued use of the platform following any modifications constitutes acceptance of the new Terms.
+1. Account and application data
+Your account identifier, name and email support sign-in and ownership checks. Interview answers, preferences, results, extracted resume text and metadata may be stored to provide your account workspace. New original resume files are not retained after parsing; legacy uploads may have different retention.
 
-7. Limitation of Liability
-The services are provided on an "as is" and "as available" basis. PrepMate AI, its developers, and partners shall not be held liable for any direct, indirect, incidental, or consequential damages resulting from your use or inability to use the platform, including but not limited to lost job opportunities or data loss.
+2. Model providers
+When you explicitly request a generated session, answer review, resume analysis or company brief, the relevant text may be sent to a configured external model provider (Gemini, Groq, OpenRouter or Cerebras). Basic email and phone redaction is best effort and does not make text anonymous. Third-party processing and retention depend on that provider. Omit addresses, phone numbers, proprietary work and other sensitive material before submitting a document or response.
 
-If you have any questions or concerns regarding these Terms, please reach out to us via the Contact page.`;
+3. Voice
+Optional speech recognition and synthesis use your browser's speech capability. Some browsers may process audio remotely through their own service. Enable the microphone only when you want to dictate; text entry is always available.
 
-const PRIVACY_CONTENT = `Your privacy is of the utmost importance to us at PrepMate AI. This comprehensive Privacy Policy explains how we collect, use, protect, and handle your personal data when you use our platform. We are committed to transparency and strict data minimization.
+4. Deletion and access
+You can inspect your profile and saved results, export feedback, delete a stored resume from the resume page, or delete Roundcraft account data in Settings. Deleting Roundcraft data does not delete your external Firebase identity or records held by external providers. Only use Roundcraft with information you are comfortable submitting.
 
-1. Information We Collect
-We collect information that you willingly provide and data generated through your interaction with our services:
-- Personal Identifiers: Name, email address, and authentication tokens (via Firebase or our JWT system).
-- Career Documents: Resumes and CVs uploaded for parsing and skill extraction.
-- Interview Data: Spoken audio transcripts (via Web Speech API), text answers, selected preferences (role, difficulty, company), and the resulting AI-generated feedback.
-- Usage Data: Information on how you navigate the platform, session durations, and interaction with specific UI components to help us improve the system.
+5. Browser storage
+Preferences such as theme may persist locally. Authentication and saved work are handled by your selected sign-in method and the application. Signing out clears the current workspace from view.`,
+  ],
+  [
+    'cookie-policy',
+    'Browser storage',
+    `Roundcraft uses browser storage to remember display and practice preferences. Sign-in services may use their own session storage. You can clear local website data using your browser settings; this will not automatically delete records stored on the server.`,
+  ],
+  [
+    'system-design',
+    'System design guide',
+    `A structured approach is more useful than a memorized diagram.
 
-2. How We Use Your Information
-Your data is utilized strictly to provide, personalize, and improve your experience:
-- To operate the core AI interview engine and generate actionable, highly personalized feedback reports.
-- To track your progress over time via our Analytics Dashboard.
-- To communicate with you regarding platform updates, security alerts, and account maintenance.
-- To debug issues and optimize our system design and fallback orchestration mechanisms.
+1. Requirements
+Clarify functional and nonfunctional needs, scale, latency targets and availability.
 
-3. AI Processing, Data Security, and Third Parties
-To provide our intelligent services, your inputs (such as resume text and transcribed interview answers) are processed by our secure, enterprise-grade AI fallback stack (including Gemini, Groq, OpenRouter, and Cerebras). 
-- We employ robust data sanitization: We strip away obvious personal identifiers from your text before sending it to our AI partners.
-- We never sell your personal data. Your data is never shared with third-party marketers, advertisers, or external recruiters.
-- Data is encrypted in transit and at rest within our PostgreSQL database.
+2. Estimate
+Calculate the workload and storage requirements to justify architectural decisions.
 
-4. Cookies and Tracking Technologies
-We use cookies and similar local storage mechanisms (like Zustand persistence) to:
-- Maintain secure, continuous sessions as you navigate between the dashboard and active interviews.
-- Remember your theme preferences (light/dark mode) and accessibility settings.
-- Analyze platform performance. You can disable non-essential cookies via your browser settings, though doing so may degrade some interactive features.
+3. Design
+Start with the simplest workable components and describe one end-to-end request.
 
-5. Your Data Rights
-You retain complete control over your digital footprint on PrepMate AI:
-- Access and Update: You can view and modify your profile details at any time in the Settings.
-- Data Portability: You can export your feedback reports and interview history.
-- Right to Erasure: You can permanently delete your account and all associated data (including resumes and interview history) directly from the dashboard or by contacting support.
+4. Trade-offs
+Explain failure modes, security, consistency, caching and the cost of adding complexity. State assumptions and revise them when necessary.`,
+  ],
+  [
+    'behavioral',
+    'Behavioral interview guide',
+    `Use concrete examples drawn from your own experience.
 
-6. Changes to This Privacy Policy
-We may update this policy as our platform evolves or legal requirements change. Significant updates will be communicated via email or a prominent notice on the platform.
+1. Situation
+Describe the setting and why the problem mattered.
 
-For any privacy-related inquiries, please contact our Data Protection Officer at privacy@prepmateai.com.`;
+2. Task
+Explain your responsibility.
 
-const COOKIE_CONTENT = `Cookie Policy for PrepMate AI
+3. Action
+Explain the decisions you made, including what did not work.
 
-What Are Cookies?
-Cookies are tiny text files stored on your computer or mobile device when you visit a website. They help the website remember your actions and preferences (such as login details) over a period of time, so you don't have to keep re-entering them.
+4. Result
+Describe the outcome and what you learned. Use genuine, supportable evidence rather than estimated results.`,
+  ],
+  [
+    'blog',
+    'Practice notes',
+    `Practice guides are available in the system design and behavioral sections. Additional articles will appear when they are published.`,
+  ],
+  [
+    'help',
+    'Help center',
+    `1. Starting a session
+Sign in, open Practice and choose your role, company and difficulty. Review the data processing notice, then generate your questions.
 
-How We Use Cookies
-1. Essential Cookies: These are strictly necessary for the platform to function. For example, they keep you securely logged in as you navigate between the dashboard and mock interviews.
-2. Performance Cookies: These help us understand how visitors interact with our website by collecting and reporting information anonymously. This allows us to fix broken pages and improve the user experience.
+2. What the scores mean
+Scores and feedback are generated practice suggestions. They are not objective hiring predictions or speech measurements.
 
-Your Choices
-You can control and manage cookies through your browser settings. You can choose to block or delete cookies, but please be aware that doing so may prevent you from using essential features of PrepMate AI, such as logging in or saving your interview progress.`;
+3. Resume review
+Use PDF or DOCX. Only upload content you are comfortable sharing. If a file cannot be read, try a text-selectable document.
 
-const SYSTEM_DESIGN_CONTENT = `System Design Guide
+4. Voice troubleshooting
+Your browser must support the Web Speech API and allow audio or microphone use. If not, type your answers directly.
 
-Welcome to the PrepMate AI System Design Guide! Mastering system design is crucial for senior engineering roles. Here is a high-level overview of how to approach these interviews:
+5. Connectivity
+If an operation fails, the workspace displays an error and allows you to retry when possible.`,
+  ],
+  [
+    'contact',
+    'Contact',
+    `Roundcraft is maintained by Anurag Mishra. No dedicated support mailbox or response-time guarantee is currently published.`,
+  ],
+  ['careers', 'Careers', `No open roles are currently listed for Roundcraft.`],
+  [
+    'about',
+    'Practice with purpose',
+    `Roundcraft is an interview practice project maintained by Anurag Mishra.
 
-1. Understand the Requirements
-Never start drawing boxes immediately. Spend the first 5-10 minutes clarifying the functional requirements (what the system should do) and non-functional requirements (scale, latency, availability).
+1. The idea
+Interview practice should help you notice patterns, build a stronger explanation and reflect on honest feedback.
 
-2. Back-of-the-Envelope Estimation
-Calculate the expected read/write ratio, storage requirements, and network bandwidth. This shows the interviewer you understand the scale of the problem.
+2. The application
+The project combines role-specific generated questions, optional browser speech controls, feedback reports, resume review and session history in a focused workspace. Generated suggestions are not independently verified recruiting judgements.`,
+  ],
+] as const;
 
-3. High-Level Design
-Draw the core components. Start with the client, load balancer, API gateway, web servers, and the database. Keep it simple and focused on the happy path.
+function RouteUnavailable() {
+  return (
+    <main className="public-content" style={{ paddingBlock: 80 }}>
+      <div className="panel stack">
+        <h1>We could not open this page.</h1>
+        <p>Reload to try again. Your saved results remain available in your account.</p>
+        <button type="button" className="button" onClick={() => window.location.reload()}>
+          Reload page
+        </button>
+        <a href="/">Return to home</a>
+      </div>
+    </main>
+  );
+}
 
-4. Deep Dive
-Once the high-level architecture is approved, deep dive into the bottleneck areas. Discuss database partitioning, caching strategies (like Redis), message queues (like Kafka) for asynchronous tasks, and how to handle network failures.
-
-Practice these steps regularly using our Mock Interview tool to build confidence!`;
-
-const BEHAVIORAL_CONTENT = `Behavioral Questions Guide
-
-Behavioral interviews assess how you handle workplace situations, collaborate with others, and resolve conflicts. The most effective way to answer these questions is using the STAR Method:
-
-S - Situation: Set the scene and give the necessary context of your example.
-T - Task: Describe what your responsibility was in that situation.
-A - Action: Explain exactly what steps YOU took to address it. Use "I", not "We".
-R - Result: Share the outcomes of your actions. Quantify your success with numbers if possible.
-
-Common Themes to Prepare For:
-1. Leadership: "Tell me about a time you led a difficult project."
-2. Conflict Resolution: "Describe a situation where you disagreed with a coworker."
-3. Failure: "Tell me about a time you made a mistake and what you learned from it."
-4. Ambiguity: "How do you handle a project when the requirements are not clear?"
-
-Use the PrepMate AI behavioral mock interviews to practice delivering your STAR stories clearly and concisely.`;
-
-const BLOG_CONTENT = `PrepMate AI Blog
-
-Welcome to our blog! We are currently working on a series of articles to help you navigate the ever-changing tech landscape. 
-
-Upcoming Topics Include:
-- How to Beat the ATS (Applicant Tracking System) in 2026
-- Top 10 System Design Patterns Every Senior Engineer Should Know
-- Overcoming Imposter Syndrome During Technical Interviews
-- How PrepMate AI's proprietary Fallback Stack guarantees 99.9% uptime during your mock interviews.
-
-Check back soon for our first official post!`;
-
-const HELP_CONTENT = `PrepMate AI Help Center
-
-Welcome to the Help Center! Here are answers to our most frequently asked questions:
-
-How do I start a mock interview?
-Navigate to your Dashboard and click "Start Interview". You will be asked to configure your target company, role, and the rigor level before the session begins.
-
-Can I use PrepMate AI for non-technical roles?
-Yes! While we specialize in Software Engineering and System Design, our AI is capable of running behavioral and general mock interviews for Product Managers, Data Scientists, and Designers.
-
-Is my resume data secure?
-Absolutely. Your resume is securely processed to generate your personal intelligence report and is never shared with external recruiters or third-party advertisers.
-
-The AI voice isn't working. What should I do?
-Ensure your browser allows audio playback and that your device volume is up. Modern browsers sometimes block audio until you interact with the page. Try refreshing the page and clicking the screen before starting the interview.
-
-If you need further assistance, please visit our Contact page.`;
-
-const CONTACT_CONTENT = `Contact Us
-
-We are here to help! Whether you have a question about a feature, need technical support, or just want to share feedback about your mock interview experience, we would love to hear from you.
-
-Customer Support:
-Email: support@prepmateai.com
-Response Time: We aim to respond to all inquiries within 24 hours.
-
-Business Inquiries:
-For enterprise partnerships or bulk university licensing, please contact:
-Email: enterprise@prepmateai.com
-
-Mailing Address:
-PrepMate AI Headquarters
-123 Innovation Drive, Suite 400
-San Francisco, CA 94105`;
-
-const CAREERS_CONTENT = `Careers at PrepMate AI
-
-We are on a mission to democratize career advancement by building the world's most intelligent and accessible interview preparation platform. 
-
-Why Join Us?
-At PrepMate AI, you will tackle fascinating engineering challenges involving real-time voice synthesis, large language model orchestration, and highly scalable distributed systems. We foster a culture of continuous learning, autonomy, and radical transparency.
-
-Current Openings:
-While we do not have any open roles right now, we are growing fast. We are always on the lookout for talented Full-Stack Engineers, AI Researchers, and Product Designers.
-
-If you are passionate about what we do, send your resume (and let our ATS analysis tool check it first!) to careers@prepmateai.com.`;
-
-const ABOUT_CONTENT = `About PrepMate AI
-
-The tech interview process is notoriously broken. Candidates face immense pressure, ambiguous expectations, and a lack of actionable feedback. We built PrepMate AI to fix this.
-
-Our Mission
-We believe that everyone deserves the opportunity to practice, fail safely, and learn before the actual interview. Our mission is to provide an adaptive, intelligent, and completely judgment-free environment where candidates can hone their skills.
-
-How It Works
-We leverage state-of-the-art Large Language Models (LLMs) to dynamically generate interview questions tailored to specific companies and roles. Our platform evaluates your spoken and written responses in real-time, providing you with a ruthless but constructive analysis of your strengths and weaknesses.
-
-Whether you are preparing for a grueling FAANG system design round or a standard behavioral screening, PrepMate AI is your ultimate sparring partner.`;
-
-import ScrollToTop from '../components/common/ScrollToTop';
-import CookieBanner from '../components/common/CookieBanner';
-
-// Root Wrapper to provide global systems
-function RootWrapper() {
+function Root() {
   return (
     <>
       <ScrollToTop />
-      <Outlet />
+      <Suspense fallback={<Loading label="Opening page…" />}>
+        <Outlet />
+      </Suspense>
       <ToastContainer />
-      <CookieBanner />
     </>
   );
 }
-
-// Global Layout for all pages
-function GlobalLayout() {
+function PublicLayout() {
   return (
-    <div className="bg-background text-on-background antialiased min-h-screen flex flex-col selection:bg-primary-container selection:text-on-primary-container">
+    <>
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <Navbar />
-      <div className="flex-1 flex flex-col min-h-screen">
+      <div className="public-content">
         <Outlet />
-        <Footer />
       </div>
-    </div>
+      <Footer />
+    </>
   );
 }
-
 export const router = createBrowserRouter([
   {
-    element: <RootWrapper />,
+    element: <Root />,
+    errorElement: <RouteUnavailable />,
     children: [
       {
-        element: <GlobalLayout />,
+        element: <PublicLayout />,
         children: [
-          { path: '/', element: <LandingPage /> },
-          { path: '/terms', element: <StaticPage title="Terms of Service" content={TERMS_CONTENT} /> },
-          { path: '/privacy', element: <StaticPage title="Privacy Policy" content={PRIVACY_CONTENT} /> },
-          { path: '/cookie-policy', element: <StaticPage title="Cookie Policy" content={COOKIE_CONTENT} /> },
-          { path: '/system-design', element: <StaticPage title="System Design Guide" content={SYSTEM_DESIGN_CONTENT} /> },
-          { path: '/behavioral', element: <StaticPage title="Behavioral Questions" content={BEHAVIORAL_CONTENT} /> },
-          { path: '/blog', element: <StaticPage title="PrepMate AI Blog" content={BLOG_CONTENT} /> },
-          { path: '/help', element: <StaticPage title="Help Center" content={HELP_CONTENT} /> },
-          { path: '/contact', element: <StaticPage title="Contact Us" content={CONTACT_CONTENT} /> },
-          { path: '/careers', element: <StaticPage title="Careers" content={CAREERS_CONTENT} /> },
-          { path: '/about', element: <StaticPage title="About Us" content={ABOUT_CONTENT} /> },
-          
+          { path: '/', element: <Landing /> },
+          ...staticPages.map(([route, title, content]) => ({
+            path: '/' + route,
+            element: <StaticPage title={title} content={content} />,
+          })),
           {
             element: <AuthLayout />,
             children: [
-              { path: 'login', element: <LoginPage /> },
-              { path: 'signup', element: <SignupPage /> },
-              { path: 'forgot', element: <ForgotPasswordPage /> },
+              { path: '/login', element: <Login /> },
+              { path: '/signup', element: <Signup /> },
+              { path: '/forgot', element: <Forgot /> },
             ],
           },
-          {
-            element: <AppLayout />,
-            children: [
-              { path: 'dashboard', element: <DashboardPage /> },
-              { path: 'resume', element: <ResumeUploadPage /> },
-              { path: 'interview/setup', element: <InterviewSetupPage /> },
-              { path: 'feedback/:id', element: <FeedbackPage /> },
-              { path: 'analytics', element: <AnalyticsPage /> },
-              { path: 'settings', element: <SettingsPage /> },
-              { path: 'company-prep', element: <CompanyPrepPage /> },
-            ],
-          },
-        ]
-      },
-      {
-        element: <InterviewLayout />,
-        children: [
-          { path: 'interview/session', element: <MockInterviewPage /> },
+          { path: '*', element: <NotFound /> },
         ],
       },
       {
-        path: '*',
-        element: <NotFoundPage />,
+        element: <AppLayout />,
+        children: [
+          { path: '/dashboard', element: <Dashboard /> },
+          { path: '/resume', element: <Resume /> },
+          { path: '/interview/setup', element: <Setup /> },
+          { path: '/feedback/:id', element: <Feedback /> },
+          { path: '/analytics', element: <Analytics /> },
+          { path: '/settings', element: <Settings /> },
+          { path: '/company-prep', element: <Company /> },
+        ],
+      },
+      {
+        element: <InterviewLayout />,
+        children: [{ path: '/interview/session', element: <Mock /> }],
       },
     ],
   },

@@ -1,86 +1,45 @@
 import { Link } from 'react-router-dom';
-
-interface StaticPageProps {
-  title: string;
-  content: string;
-}
-
-function parseSections(content: string) {
-  const lines = content.split('\n').filter(l => l.trim());
-  const sections: { heading: string; items: string[] }[] = [];
-  let current: { heading: string; items: string[] } | null = null;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    if (/^\d+\.\s|^#/.test(trimmed) || trimmed.endsWith(':')) {
-      if (current) sections.push(current);
-      current = { heading: trimmed.replace(/^#\s*/, '').replace(/^\d+\.\s*/, ''), items: [] };
-    } else {
-      if (!current) current = { heading: '', items: [] };
-      current.items.push(trimmed);
-    }
-  }
-  if (current) sections.push(current);
-  return sections;
-}
-
-export default function StaticPage({ title, content }: StaticPageProps) {
-  const sections = parseSections(content);
-
+export default function StaticPage({ title, content }: { title: string; content: string }) {
+  const sections = content
+    .trim()
+    .split(/\n\n+/)
+    .filter(Boolean)
+    .map((block, i) => {
+      const [first, ...rest] = block.split('\n');
+      const heading = /^\d+\.\s/.test(first) ? first : rest.length > 0 ? first : '';
+      return { id: `section-${i}`, heading, body: heading ? rest : [first, ...rest] };
+    });
   return (
-    <div className="w-full max-w-max-width mx-auto px-lg md:px-xl lg:px-2xl pt-[calc(var(--spacing-navbar-h)+24px)] pb-2xl animate-fade-in">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-xs mb-xl">
-        <Link to="/" className="text-[11px] font-label-bold text-secondary hover:text-primary transition-colors uppercase tracking-widest">Home</Link>
-        <span className="material-symbols-outlined text-[14px] text-secondary">chevron_right</span>
-        <span className="text-[11px] font-label-bold text-primary uppercase tracking-widest">{title}</span>
-      </div>
-
-      <div className="flex flex-col lg:flex-row gap-xl lg:gap-2xl">
-        {/* Main Content */}
-        <article className="flex-1 min-w-0">
-          <header className="mb-xl pb-xl border-b border-outline-variant">
-            <h1 className="font-display text-headline-lg md:text-display text-primary leading-none tracking-tighter">{title}</h1>
-            <p className="font-body-lg text-body-lg text-secondary mt-md max-w-2xl">{sections[0]?.items[0] || ''}</p>
-          </header>
-
-          <div className="flex flex-col gap-xl">
-            {sections.slice(1).map((section, i) => (
-              <section key={i} id={`section-${i}`} className="flex flex-col gap-md">
-                <h2 className="font-headline-md text-headline-md text-primary tracking-tight">{section.heading}</h2>
-                <div className="flex flex-col gap-sm font-body-md text-body-md text-secondary leading-relaxed">
-                  {section.items.map((item, j) => (
-                    <p key={j}>{item}</p>
-                  ))}
-                </div>
-              </section>
+    <main id="main-content" className="article-layout">
+      <article>
+        <div className="eyebrow">
+          <Link className="text-link" to="/">
+            Roundcraft
+          </Link>{' '}
+          / Information
+        </div>
+        <h1>{title}</h1>
+        {sections.map((s) => (
+          <section key={s.id} id={s.id}>
+            {s.heading && <h2>{s.heading}</h2>}
+            {s.body.map((line, i) =>
+              line.startsWith('- ') ? <p key={i}>• {line.slice(2)}</p> : <p key={i}>{line}</p>,
+            )}
+          </section>
+        ))}
+      </article>
+      {sections.filter((s) => s.heading).length > 1 && (
+        <nav className="article-toc" aria-label="On this page">
+          <div className="eyebrow">On this page</div>
+          {sections
+            .filter((s) => s.heading)
+            .map((s) => (
+              <a key={s.id} href={'#' + s.id}>
+                {s.heading}
+              </a>
             ))}
-          </div>
-        </article>
-
-        {/* TOC Sidebar */}
-        {sections.length > 2 && (
-          <aside className="hidden lg:block w-72 shrink-0">
-            <div className="sticky top-[96px]">
-              <nav className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg flex flex-col gap-md">
-                <h3 className="font-label-bold text-label-bold text-primary uppercase tracking-widest">On this page</h3>
-                <div className="flex flex-col gap-xs">
-                  {sections.slice(1).map((section, i) => (
-                    <a
-                      key={i}
-                      href={`#section-${i}`}
-                      className="font-body-sm text-body-sm text-secondary hover:text-primary transition-colors py-xs"
-                    >
-                      {section.heading}
-                    </a>
-                  ))}
-                </div>
-              </nav>
-            </div>
-          </aside>
-        )}
-      </div>
-    </div>
+        </nav>
+      )}
+    </main>
   );
 }

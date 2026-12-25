@@ -1,18 +1,19 @@
-import os
-import io
-from pypdf import PdfReader
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
+from pathlib import Path
+import re
+from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
-
+from pydantic import BaseModel, Field
 from app.db.database import get_db
 from app.models.models import Resume, User
 from app.auth.routes import get_current_user
 from app.core.config import settings
+from app.core.quota import reserve_ai, claim_operation
+from app.core.security import require_consent, request_limiter, redact_text
+from app.resume.files import extract_document, clean_filename, remove_legacy_upload
+from app.services import ai_service
 
 router = APIRouter()
-
-# A simple list of skills to match against for extraction
 COMMON_SKILLS = [
     "Python", "Java", "C++", "C#", "JavaScript", "TypeScript", "React", "Angular", "Vue",
     "Node.js", "Express", "Django", "FastAPI", "Flask", "Spring Boot", "Ruby on Rails",
@@ -23,145 +24,133 @@ COMMON_SKILLS = [
     "HTML", "CSS", "SASS", "Tailwind", "Next.js", "Nuxt.js", "Redux", "Zustand"
 ]
 
-@router.post("/upload")
-async def upload_resume(
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    if file.size and file.size > settings.MAX_FILE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large. Max 5MB.")
 
-    if not file.filename or not file.filename.lower().endswith((".pdf", ".docx")):
-        raise HTTPException(status_code=400, detail="Only PDF and DOCX files are supported.")
+def safe_cached_analysis(resume):
+    if not resume.analysis:
+        return None
+    try:
+        data = ai_service.ResumeAnalysis.model_validate(resume.analysis).model_dump()
+        return ai_service.restrict_resume_links(data, resume.parsed_text or "")
+    except (ValueError, TypeError):
+        return None
 
-    # Save file
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    file_path = os.path.join(settings.UPLOAD_DIR, f"{current_user.id}_{file.filename}")
-    content = await file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
 
-    extracted_skills = []
-    parsed_text_str = ""
-    
-    def extract_pdf_text(b_content):
-        text = ""
-        reader = PdfReader(io.BytesIO(b_content))
-        for page in reader.pages:
-            text += page.extract_text() + " "
-        return text
-
-    def extract_docx_text(b_content):
-        from docx import Document
-        doc = Document(io.BytesIO(b_content))
-        return " ".join([p.text for p in doc.paragraphs])
-
-    # Real PDF parsing — using run_in_threadpool instead of deprecated get_event_loop
-    if file.filename.lower().endswith(".pdf"):
-        try:
-            parsed_text_str = await run_in_threadpool(extract_pdf_text, content)
-        except Exception as e:
-            raise HTTPException(status_code=422, detail="Failed to parse PDF document.")
-            
-    # Real DOCX parsing
-    elif file.filename.lower().endswith(".docx"):
-        try:
-            parsed_text_str = await run_in_threadpool(extract_docx_text, content)
-        except Exception as e:
-            raise HTTPException(status_code=422, detail="Failed to parse DOCX document.")
-
-    if parsed_text_str:
-        text_lower = parsed_text_str.lower()
-        # Extract skills by matching against the common skills list
-        for skill in COMMON_SKILLS:
-            if skill.lower() in text_lower:
-                extracted_skills.append(skill)
-    # Deduplicate and sort
-    extracted_skills = sorted(list(set(extracted_skills)))
-
-    resume = Resume(
-        user_id=current_user.id,
-        file_name=file.filename,
-        file_path=file_path,
-        file_size=len(content),
-        skills=extracted_skills,
-        experience=[],
-        parsed_text=parsed_text_str
-    )
-    db.add(resume)
-    db.commit()
-    db.refresh(resume)
-
+def resume_payload(resume):
     return {
-        "id": resume.id,
-        "fileName": resume.file_name,
-        "fileSize": f"{len(content) / 1024 / 1024:.1f} MB",
-        "skills": resume.skills,
-        "uploadedAt": resume.uploaded_at.isoformat(),
+        "id": resume.id, "fileName": resume.file_name,
+        "fileSize": f"{resume.file_size / 1024 / 1024:.1f} MB",
+        "skills": resume.skills or [], "uploadedAt": resume.uploaded_at.isoformat(),
+        "analysis": safe_cached_analysis(resume),
     }
 
 
+def owned_resume(db, user_id, resume_id):
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user_id).first()
+    if resume is None:
+        raise HTTPException(404, "Resume not found")
+    return resume
+
+
+@router.post("/upload")
+async def upload_resume(file: UploadFile = File(...), consent: bool = Form(False),
+                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    try:
+        if not consent:
+            raise HTTPException(400, "Confirm document processing before uploading.")
+        request_limiter.check("upload:" + user.id, 6, 60)
+        filename = clean_filename(file.filename or "")
+        extension = Path(filename).suffix.lower()
+        if extension not in {".pdf", ".docx"}:
+            raise HTTPException(400, "Only PDF and DOCX files are supported.")
+        content = await file.read(settings.MAX_FILE_SIZE + 1)
+        if len(content) > settings.MAX_FILE_SIZE:
+            raise HTTPException(413, "File too large. Max 5 MB.")
+        try:
+            parsed = await run_in_threadpool(extract_document, content, extension)
+        except Exception:
+            raise HTTPException(422, "Could not extract readable text. Use an unencrypted PDF or DOCX.")
+        skills = sorted(skill for skill in COMMON_SKILLS
+                        if re.search(r"(?<!\w)" + re.escape(skill) + r"(?!\w)", parsed, flags=re.I))
+        # Store only the extracted text, with contact redaction; never write raw upload to disk.
+        resume = Resume(user_id=user.id, file_name=filename, file_path="",
+                        file_size=len(content), skills=skills, experience=[], parsed_text=redact_text(parsed))
+        with claim_operation(db, user.id, "resume-upload:" + user.id):
+            # Uploaded replacement is explicit in the consent UI. Parse succeeded before removing old records.
+            old_resumes = db.query(Resume).filter(Resume.user_id == user.id).all()
+            for old in old_resumes:
+                remove_legacy_upload(old.file_path)
+                db.delete(old)
+            db.add(resume)
+            db.commit()
+            return resume_payload(resume)
+    finally:
+        await file.close()
+
+
+@router.get("/latest")
+def latest_resume(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = db.query(Resume).filter(Resume.user_id == user.id).order_by(Resume.uploaded_at.desc(), Resume.id.desc()).first()
+    return resume_payload(resume) if resume else None
+
+
 @router.get("/skills")
-def get_skills(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    resume = (
-        db.query(Resume)
-        .filter(Resume.user_id == current_user.id)
-        .order_by(Resume.uploaded_at.desc())
-        .first()
-    )
-    if not resume:
-        return {"skills": [], "message": "No resume uploaded yet"}
+def get_skills(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = latest_resume(user, db)
+    return {"skills": resume["skills"], "fileName": resume["fileName"]} if resume else {
+        "skills": [], "message": "No resume uploaded yet",
+    }
 
-    return {"skills": resume.skills, "fileName": resume.file_name}
 
-from app.services.ai_service import analyze_resume, analyze_job_match
-from pydantic import BaseModel
+@router.delete("/{resume_id}", status_code=204)
+def delete_resume(resume_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    owned_resume(db, user.id, resume_id)
+    with claim_operation(db, user.id, "resume-upload:" + user.id):
+        owned_resume(db, user.id, resume_id)
+        # Remove current and any invisible resume versions kept by older builds.
+        for resume in db.query(Resume).filter(Resume.user_id == user.id).all():
+            remove_legacy_upload(resume.file_path)
+            db.delete(resume)
+        db.commit()
+    return Response(status_code=204)
 
-class MatchRequest(BaseModel):
-    jobDescription: str
+
+class ConsentRequest(BaseModel):
+    consent: bool = False
+
+
+class MatchRequest(ConsentRequest):
+    jobDescription: str = Field(min_length=1, max_length=12000)
+
 
 @router.post("/analyze/{resume_id}")
-async def run_resume_analysis(
-    resume_id: str,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
+async def run_resume_analysis(resume_id: str, req: ConsentRequest, user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    resume = owned_resume(db, user.id, resume_id)
+    cached = safe_cached_analysis(resume)
+    if cached is not None:
+        return cached
+    require_consent(req.consent)
     if not resume.parsed_text:
-        raise HTTPException(status_code=400, detail="Resume text could not be parsed previously")
-        
-    # Check if already analyzed to save AI credits
-    if resume.analysis:
-        return resume.analysis
-        
-    analysis_result = await analyze_resume(resume.parsed_text)
-    
-    # Save back to DB
-    resume.analysis = analysis_result
-    db.commit()
-    
-    return analysis_result
+        raise HTTPException(400, "Resume contains no readable text.")
+    with claim_operation(db, user.id, "resume-upload:" + user.id):
+        resume = owned_resume(db, user.id, resume_id)
+        cached = safe_cached_analysis(resume)
+        if cached is not None:
+            return cached
+        reserve_ai(db, user.id)
+        analysis = await ai_service.analyze_resume(redact_text(resume.parsed_text))
+        analysis = ai_service.restrict_resume_links(ai_service.ResumeAnalysis.model_validate(analysis).model_dump(), resume.parsed_text)
+        resume.analysis = analysis
+        db.commit()
+        return analysis
+
 
 @router.post("/match/{resume_id}")
-async def match_resume_to_job(
-    resume_id: str,
-    req: MatchRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
+async def match_resume_to_job(resume_id: str, req: MatchRequest, user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    resume = owned_resume(db, user.id, resume_id)
+    require_consent(req.consent)
     if not resume.parsed_text:
-        raise HTTPException(status_code=400, detail="Resume text could not be parsed previously")
-        
-    match_result = await analyze_job_match(resume.parsed_text, req.jobDescription)
-    return match_result
+        raise HTTPException(400, "Resume contains no readable text.")
+    reserve_ai(db, user.id)
+    return await ai_service.analyze_job_match(redact_text(resume.parsed_text), redact_text(req.jobDescription))

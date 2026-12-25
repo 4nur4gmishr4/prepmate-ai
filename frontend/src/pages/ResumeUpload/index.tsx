@@ -1,451 +1,441 @@
-import { useState, useRef, useEffect } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { resumeAPI } from '../../api/client';
 import { useResumeStore } from '../../store/resumeStore';
-
-const isSynthesisSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
-
-export default function ResumeUploadPage() {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const { 
-    id, file, analysis, matchAnalysis, isUploading, isAnalyzing, isMatching,
-    setResumeId, setFile, setParsedData, setAnalysis, setMatchAnalysis, setUploading, setAnalyzing, setMatching, clearResume 
-  } = useResumeStore();
-  
-  const [dragOver, setDragOver] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [jobDescription, setJobDescription] = useState('');
-  const [analyzingStep, setAnalyzingStep] = useState<string | null>(null);
-
-  // Web Speech API for TTS
+import { useVoice } from '../../hooks/useVoice';
+import {
+  PageHeading,
+  Panel,
+  Consent,
+  Notice,
+  Icon,
+  Metric,
+  SafeLink,
+  message,
+  Loading,
+} from '../../components/common/Workbench';
+export default function ResumeUpload() {
+  const store = useResumeStore();
+  const {
+    id,
+    file,
+    parsedData,
+    analysis,
+    matchAnalysis,
+    isUploading,
+    isAnalyzing,
+    isMatching,
+    loadLatest,
+    applyUpload,
+    deleteResume,
+    setUploading,
+    setAnalyzing,
+    setMatching,
+    setAnalysis,
+    setMatchAnalysis,
+  } = store;
+  const [uploadConsent, setUploadConsent] = useState(false),
+    [analyzeConsent, setAnalyzeConsent] = useState(false),
+    [matchConsent, setMatchConsent] = useState(false),
+    [job, setJob] = useState(''),
+    [error, setError] = useState(''),
+    [status, setStatus] = useState(''),
+    [deleting, setDeleting] = useState(false),
+    [dragOver, setDragOver] = useState(false),
+    [initialLoading, setInitialLoading] = useState(true),
+    [confirmDelete, setConfirmDelete] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null),
+    busyRef = useRef(false);
+  const { speak, stop, isSpeaking, isSupported } = useVoice({ initialEnabled: true });
   useEffect(() => {
-    if (isSynthesisSupported && analysis?.voiceSummary) {
-      speakSummary(analysis.voiceSummary);
-    }
-    return () => {
-      if (isSynthesisSupported) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, [analysis]);
-
-  const speakSummary = (text: string) => {
-    if (!isSynthesisSupported) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.0;
-      utterance.pitch = 1.0;
-      
-      const voices = window.speechSynthesis.getVoices();
-      const preferredVoice = voices.find(v => v.name.includes('Google UK English Male') || v.name.includes('Google US English') || v.lang.includes('en-GB'));
-      if (preferredVoice) utterance.voice = preferredVoice;
-
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
-      
-      window.speechSynthesis.speak(utterance);
-    } catch (e) {
-      console.error('[PrepMate] Speech synthesis failed:', e);
-      setIsSpeaking(false);
-    }
-  };
-
-  const toggleSpeech = () => {
-    if (!isSynthesisSupported) return;
-    if (isSpeaking) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-      setIsSpeaking(false);
-    } else if (analysis?.voiceSummary) {
-      speakSummary(analysis.voiceSummary);
-    }
-  };
-
-  const handleFileSelect = async (selectedFile: File) => {
-    if (selectedFile.size > 5 * 1024 * 1024) {
-      setError('File too large. Maximum 5MB.');
-      return;
-    }
-    const validTypes = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/msword'];
-    const validExtension = selectedFile.name.toLowerCase().match(/\.(pdf|docx)$/);
-    if (!validExtension && !validTypes.includes(selectedFile.type)) {
-      setError('Only PDF and DOCX files are supported.');
-      return;
-    }
-
-    setError(null);
-    setUploading(true);
-    setFile({ name: selectedFile.name, size: selectedFile.size });
-    setAnalysis(null);
-    setMatchAnalysis(null);
-    if (isSynthesisSupported) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-    }
-    setIsSpeaking(false);
-
-    try {
-      const { data } = await resumeAPI.upload(selectedFile);
-      setResumeId(data.id);
-      setParsedData({
-        skills: data.skills || [],
-        experience: [],
+    let alive = true;
+    loadLatest()
+      .catch((e) => {
+        if (alive) setError(message(e, 'Could not load your saved resume.'));
+      })
+      .finally(() => {
+        if (alive) setInitialLoading(false);
       });
-    } catch (err: any) {
-      console.error('Upload failed:', err);
-      setError(err.response?.data?.detail || 'Upload failed. Please try again.');
-      clearResume();
+    return () => {
+      alive = false;
+    };
+  }, [loadLatest]);
+  const upload = async (file: File) => {
+    if (!uploadConsent || busyRef.current) return;
+    if (!/\.(pdf|docx)$/i.test(file.name) || file.size <= 0 || file.size > 5 * 1024 * 1024) {
+      setError('Select a non-empty PDF or DOCX file up to 5 MB.');
+      return;
+    }
+    busyRef.current = true;
+    setUploading(true);
+    setError('');
+    setStatus('');
+    stop();
+    try {
+      const { data } = await resumeAPI.upload(file, true);
+      applyUpload(data, file.size);
+      setAnalyzeConsent(false);
+      setMatchConsent(false);
+      setStatus('Resume text saved. You can request analysis separately.');
+      setUploadConsent(false);
+    } catch (e) {
+      setError(message(e, 'Could not upload or read this document.'));
     } finally {
       setUploading(false);
+      busyRef.current = false;
+      if (fileRef.current) fileRef.current.value = '';
     }
   };
-
-  const handleAnalyze = async () => {
-    if (!id) return;
-    setAnalyzing(true);
-    setError(null);
-    setAnalyzingStep('Extracting structure...');
-    
-    const stepInterval = setInterval(() => {
-      setAnalyzingStep(prev => 
-        prev === 'Extracting structure...' ? 'ATS Audit...' : 
-        prev === 'ATS Audit...' ? 'Evaluating Impact...' :
-        'Finalizing Report...'
-      );
-    }, 2500);
-
+  const remove = async () => {
+    if (!id || deleting) return;
+    setDeleting(true);
+    setError('');
+    setStatus('');
     try {
-      const { data } = await resumeAPI.analyze(id);
-      clearInterval(stepInterval);
-      setAnalyzingStep(null);
-      setAnalysis(data);
-    } catch (err: any) {
-      clearInterval(stepInterval);
-      setAnalyzingStep(null);
-      setError(err.response?.data?.detail || 'Analysis failed.');
+      await deleteResume();
+      setStatus('Resume deleted from your account.');
+      setConfirmDelete(false);
+      setAnalyzeConsent(false);
+      setMatchConsent(false);
+      setJob('');
+    } catch (e) {
+      setError(message(e, 'Could not delete the saved resume.'));
     } finally {
+      setDeleting(false);
+    }
+  };
+  const analyze = async () => {
+    if (!id || !analyzeConsent || busyRef.current) return;
+    busyRef.current = true;
+    setAnalyzing(true);
+    setError('');
+    try {
+      const { data } = await resumeAPI.analyze(id, true);
+      setAnalysis(data);
+    } catch (e) {
+      setError(message(e, 'Could not generate a resume review.'));
+    } finally {
+      busyRef.current = false;
       setAnalyzing(false);
     }
   };
-
-  const handleMatch = async () => {
-    if (!id || !jobDescription.trim()) return;
+  const compare = async () => {
+    if (!id || !matchConsent || !job.trim() || busyRef.current) return;
+    busyRef.current = true;
     setMatching(true);
-    setError(null);
+    setError('');
+    setMatchAnalysis(null);
     try {
-      const { data } = await resumeAPI.match(id, jobDescription);
+      const { data } = await resumeAPI.match(id, job.trim(), true);
       setMatchAnalysis(data);
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Matching failed.');
+    } catch (e) {
+      setError(message(e, 'Could not compare the resume and job.'));
     } finally {
+      busyRef.current = false;
       setMatching(false);
     }
   };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const droppedFile = e.dataTransfer.files[0];
-    if (droppedFile) handleFileSelect(droppedFile);
-  };
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files?.[0];
-    if (selected) handleFileSelect(selected);
-  };
-
-  const handleRemove = () => {
-    clearResume();
-    setError(null);
-    if (isSynthesisSupported) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-    }
-    setIsSpeaking(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
-
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'text-success';
-    if (score >= 60) return 'text-primary';
-    return 'text-error';
-  };
-
+  const busy = isUploading || isAnalyzing || isMatching || deleting || initialLoading;
+  const list = (title: string, values: string[] | undefined) =>
+    Array.isArray(values) && values.length > 0 ? (
+      <div className="report-section">
+        <h3>{title}</h3>
+        <ul>
+          {values.map((x, i) => (
+            <li key={i}>{x}</li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+  const score = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? Math.round(value) + '/100' : '—';
   return (
-    <div className="w-full pb-xl animate-fade-in flex flex-col gap-xl">
-      
-      {/* Header */}
-      <header className="flex flex-col gap-xs">
-        <h1 className="font-display text-display text-primary leading-none tracking-tighter">Resume Review</h1>
-        <p className="font-body-lg text-body-lg text-secondary">Get detailed feedback on your resume to improve your job applications.</p>
-      </header>
-
+    <>
+      <PageHeading
+        kicker="Prepare / Career documents"
+        title="Resume review"
+        description="Review your resume, make the story clearer and compare skills with a job description. This is generated guidance, not an employer's ATS result."
+      />
       {error && (
-        <div className="bg-error/10 border border-error/20 text-error px-md py-sm rounded-pebble flex items-center gap-sm">
-          <span className="material-symbols-outlined text-[18px]">error</span>
-          <p className="font-label-bold text-sm">{error}</p>
+        <div style={{ marginBottom: 15 }}>
+          <Notice kind="error">{error}</Notice>
         </div>
       )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
-        
-        {/* Operations Panel */}
-        <aside className="lg:col-span-4 flex flex-col gap-lg">
-          
-          {/* Upload Card */}
-          <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-            <h3 className="font-label-bold text-label-sm text-secondary uppercase tracking-widest flex items-center gap-md">
-              <span className="material-symbols-outlined text-[14px]">upload_file</span> Upload Resume
-            </h3>
-
-            {file && !isUploading ? (
-              <div className="flex flex-col gap-md">
-                <div className="flex items-center gap-md p-md rounded-pebble bg-surface border border-outline-variant">
-                  <div className="w-10 h-10 rounded-pebble bg-primary/5 flex items-center justify-center text-primary">
-                    <span className="material-symbols-outlined text-[20px]">check_circle</span>
-                  </div>
-                  <div className="flex-1 min-w-0 flex flex-col gap-0">
-                    <p className="font-label-bold text-sm text-primary truncate">{file.name}</p>
-                    <p className="text-[10px] text-secondary uppercase font-bold tracking-widest">{(file.size / 1024 / 1024).toFixed(1)} MB</p>
-                  </div>
-                  <button onClick={handleRemove} className="text-secondary hover:text-error transition-colors">
-                    <span className="material-symbols-outlined text-[18px]">delete</span>
-                  </button>
-                </div>
-                <button 
-                  onClick={handleAnalyze} 
-                  disabled={isAnalyzing} 
-                  className="w-full bg-primary text-on-primary font-label-bold text-label-bold py-lg rounded-pebble transition-all active:scale-95 flex items-center justify-center gap-md disabled:opacity-50"
-                >
-                  {isAnalyzing ? <span className="material-symbols-outlined text-[18px] animate-spin">sync</span> : <span className="material-symbols-outlined text-[18px]">auto_awesome</span>}
-                  <span>{isAnalyzing ? (analyzingStep || 'Auditing...') : 'Start Deep Audit'}</span>
-                </button>
-              </div>
-            ) : (
-              <label
-                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={handleDrop}
-                className={`border border-dashed rounded-pebble p-xl flex flex-col items-center justify-center text-center transition-all cursor-pointer bg-surface hover:bg-surface-container-low gap-lg ${
-                  dragOver ? 'border-primary bg-primary/5' : 'border-outline-variant'
-                } block w-full`}
-              >
-                {isUploading ? (
-                  <div className="flex flex-col items-center gap-md">
-                    <span className="material-symbols-outlined text-[32px] text-primary animate-spin">sync</span>
-                    <p className="font-label-bold text-[10px] text-primary uppercase tracking-widest">Uploading...</p>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center gap-md">
-                    <span className="material-symbols-outlined text-[32px] text-secondary opacity-50">upload_file</span>
-                    <div className="flex flex-col gap-xs">
-                      <h4 className="font-label-bold text-label-bold text-primary">Initiate Upload</h4>
-                      <p className="text-[10px] text-secondary uppercase font-bold tracking-widest">PDF, DOCX • MAX 5MB</p>
+      {status && (
+        <div style={{ marginBottom: 15 }}>
+          <Notice kind="success">{status}</Notice>
+        </div>
+      )}
+      <div className="grid-two">
+        <div className="stack">
+          <Panel title="01 / Your resume" note="PDF or DOCX · up to 5 MB">
+            <div className="stack">
+              {initialLoading ? (
+                <Loading label="Finding your saved resume…" />
+              ) : file && id ? (
+                <>
+                  <div className="file-line">
+                    <span className="action-icon">
+                      <Icon name="document" />
+                    </span>
+                    <div>
+                      <strong>{file.name}</strong>
+                      <p>{(file.size / 1024).toFixed(0)} KB · saved to account</p>
                     </div>
                   </div>
-                )}
-                <input ref={fileInputRef} type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,.docx" onChange={handleInputChange} className="hidden" />
+                  {confirmDelete ? (
+                    <div className="notice stack">
+                      <strong>Delete this saved resume and review?</strong>
+                      <p>
+                        This removes the saved resume versions and reviews from Roundcraft, not
+                        interview answers or external provider records.
+                      </p>
+                      <div className="row">
+                        <button
+                          className="button danger"
+                          type="button"
+                          disabled={busy}
+                          onClick={remove}
+                        >
+                          {deleting ? 'Deleting…' : 'Confirm deletion'}
+                        </button>
+                        <button
+                          className="button secondary"
+                          type="button"
+                          onClick={() => setConfirmDelete(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      className="button danger"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      Delete resume
+                    </button>
+                  )}
+                </>
+              ) : null}
+              <Consent checked={uploadConsent} onChange={setUploadConsent}>
+                I agree to upload this document for server-side text extraction and storage of
+                extracted text and metadata. The new resume replaces your previous stored resume
+                after successful parsing. Original files are not retained. Remove sensitive
+                information before uploading.
+              </Consent>
+              <label
+                className={`dropzone ${dragOver ? 'drag-over' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (uploadConsent && !busy) setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  if (uploadConsent && !busy && e.dataTransfer.files[0])
+                    void upload(e.dataTransfer.files[0]);
+                }}
+              >
+                <Icon name="upload" size={28} />
+                <strong>{isUploading ? 'Reading document…' : 'Choose a PDF or DOCX file'}</strong>
+                <p>
+                  {uploadConsent
+                    ? 'Select a file or drop it here'
+                    : 'Acknowledge document storage first'}
+                </p>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".pdf,.docx"
+                  aria-label="Choose a PDF or DOCX file"
+                  disabled={!uploadConsent || busy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void upload(f);
+                  }}
+                />
               </label>
-            )}
-          </article>
-
-          {/* Target Card */}
-          <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-            <h3 className="font-label-bold text-label-sm text-secondary uppercase tracking-widest flex items-center gap-md">
-              <span className="material-symbols-outlined text-[14px]">track_changes</span> Job Description
-            </h3>
-            <textarea
-              value={jobDescription}
-              onChange={(e) => setJobDescription(e.target.value)}
-              placeholder="Paste the job description here..."
-              className="w-full h-40 bg-surface border border-outline-variant rounded-pebble p-md font-body-md text-body-md text-primary placeholder:text-secondary/50 outline-none focus:border-primary transition-all resize-none custom-scrollbar"
-            />
-            <button
-              onClick={handleMatch}
-              disabled={!id || !jobDescription.trim() || isMatching}
-              className="w-full bg-primary text-on-primary font-label-bold text-label-bold py-md rounded-pebble flex items-center justify-center gap-sm disabled:opacity-50 transition-all"
-            >
-              {isMatching ? <span className="material-symbols-outlined animate-spin text-[20px]">sync</span> : <span className="material-symbols-outlined text-[20px]">analytics</span>}
-              {isMatching ? 'Analyzing...' : 'Analyze Match'}
-            </button>
-          </article>
-        </aside>
-
-        <main className="lg:col-span-8 flex flex-col gap-lg">
-          {!id ? (
-            <div className="py-xl text-center bg-surface-container-low border border-dashed border-outline-variant rounded-pebble flex flex-col gap-lg items-center">
-              <span className="material-symbols-outlined text-[48px] text-secondary opacity-20">shield</span>
-              <div className="flex flex-col gap-xs">
-                <p className="font-headline-sm text-headline-sm text-secondary">Profile pending upload</p>
-                <p className="text-[10px] text-secondary opacity-50 uppercase tracking-widest font-bold">Awaiting secure data entry</p>
-              </div>
+              <p className="helper">
+                Uploading alone does not request a model review.{' '}
+                <Link className="text-link" to="/privacy">
+                  Data processing details
+                </Link>
+                .
+              </p>
             </div>
-          ) : !analysis ? (
-            <label
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-              className={`border border-dashed rounded-pebble p-xl flex flex-col items-center justify-center text-center transition-all cursor-pointer bg-surface hover:bg-surface-container-low gap-lg ${
-                dragOver ? 'border-primary bg-primary/5' : 'border-outline-variant'
-              } block w-full`}
-            >
-              {isUploading ? (
-                <div className="flex flex-col items-center gap-md">
-                  <span className="material-symbols-outlined text-[32px] text-primary animate-spin">sync</span>
-                  <p className="font-label-bold text-[10px] text-primary uppercase tracking-widest">Uploading...</p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-md">
-                  <span className="material-symbols-outlined text-[48px] text-secondary opacity-30">upload_file</span>
-                  <div className="flex flex-col gap-xs">
-                    <p className="font-headline-sm text-headline-sm text-primary">Upload New Resume</p>
-                    <p className="text-[10px] text-secondary uppercase tracking-widest font-bold">PDF, DOCX • MAX 5MB</p>
-                  </div>
-                </div>
-              )}
-              <input type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,.docx" onChange={handleInputChange} className="hidden" />
-            </label>
-          ) : (
-            <div className="flex flex-col gap-lg animate-fade-in">
-              {/* Score Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-md">
-                {[
-                  { label: 'ATS Match', val: analysis.atsScore },
-                  { label: 'Impact', val: analysis.impactScore },
-                  { label: 'Brevity', val: analysis.brevityScore },
-                  { label: 'LaTeX', val: analysis.latexStructureScore }
-                ].map((s, i) => (
-                  <div key={i} className="bg-surface-container-low border border-outline-variant rounded-pebble p-md text-center flex flex-col gap-xs">
-                    <p className="text-[9px] font-bold text-secondary uppercase tracking-widest">{s.label}</p>
-                    <p className={`font-display text-3xl font-bold ${getScoreColor(s.val)}`}>{s.val}</p>
-                  </div>
+          </Panel>
+          <Panel title="02 / Request a review">
+            <div className="stack">
+              <p>Get suggestions about clarity, structure and experience relevance.</p>
+              <Consent checked={analyzeConsent} onChange={setAnalyzeConsent}>
+                I agree to send relevant extracted resume text to the configured model provider for
+                this review.
+              </Consent>
+              <button
+                className="button"
+                type="button"
+                disabled={busy || !id || !analyzeConsent}
+                onClick={analyze}
+              >
+                {isAnalyzing ? 'Analyzing resume…' : 'Analyze resume'} <Icon name="arrow" />
+              </button>
+            </div>
+          </Panel>
+        </div>
+        <div className="stack">
+          <Panel title="Extracted skills" note="Skills detected from the current document.">
+            {parsedData?.skills?.length ? (
+              <div className="tags">
+                {parsedData.skills.map((s) => (
+                  <span className="tag" key={s}>
+                    {s}
+                  </span>
                 ))}
               </div>
-
-              {/* Kill-Ratio Verdict */}
-              {matchAnalysis && (
-                <article className="bg-surface-container-low border border-primary/20 rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col md:flex-row items-center gap-lg animate-scale-in">
-                  <div className="flex-1 flex flex-col gap-xs text-center md:text-left">
-                    <div className="flex items-center justify-center md:justify-start gap-md text-error font-bold text-[10px] uppercase tracking-widest">
-                      <span className="material-symbols-outlined text-[14px]">warning</span> Match Assessment
-                    </div>
-                    <h3 className="font-display text-2xl font-bold text-primary italic">"{matchAnalysis.killRatioVerdict}"</h3>
-                  </div>
-                  <div className="shrink-0 text-center flex flex-col gap-xs">
-                    <div className={`font-display text-5xl font-bold leading-none ${matchAnalysis.rejectionProbability >= 70 ? 'text-error' : 'text-primary'}`}>
-                      {matchAnalysis.rejectionProbability}%
-                    </div>
-                    <span className="text-[10px] font-bold text-secondary uppercase tracking-widest">Rejection Risk</span>
-                  </div>
-                </article>
-              )}
-
-              {/* Audit Details */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-                <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-                  <h4 className="font-label-bold text-label-sm text-error uppercase tracking-widest flex items-center gap-md">
-                    <span className="material-symbols-outlined text-[14px]">warning</span> Weaknesses
-                  </h4>
-                  <ul className="flex flex-col gap-md">
-                    {analysis.weaknesses.map((w, i) => (
-                      <li key={i} className="flex gap-md text-body-sm text-primary">
-                        <span className="text-error font-bold">•</span> {w}
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-                <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-                  <h4 className="font-label-bold text-label-sm text-success uppercase tracking-widest flex items-center gap-md">
-                    <span className="material-symbols-outlined text-[14px]">check_circle</span> Strengths
-                  </h4>
-                  <ul className="flex flex-col gap-md">
-                    {analysis.strengths.map((s, i) => (
-                      <li key={i} className="flex gap-md text-body-sm text-primary">
-                        <span className="text-success font-bold">•</span> {s}
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              </div>
-
-              {/* Assessment */}
-              <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-                <div className="flex justify-between items-center border-b border-outline-variant pb-md">
-                  <h4 className="font-headline-sm text-headline-sm text-primary flex items-center gap-md">
-                    <span className="material-symbols-outlined text-[20px]">auto_awesome</span> Overall Feedback
-                  </h4>
-                  <button 
-                    onClick={toggleSpeech} 
-                    className={`w-10 h-10 rounded-pebble flex items-center justify-center transition-all ${isSpeaking ? 'bg-primary text-on-primary' : 'bg-surface border border-outline-variant text-secondary'}`}
+            ) : (
+              <p>Upload a text-selectable resume to see extracted skills.</p>
+            )}
+          </Panel>
+          <Panel title="03 / Compare with a job">
+            <div className="stack">
+              <label className="field">
+                <span>Job description</span>
+                <textarea
+                  value={job}
+                  onChange={(e) => {
+                    setJob(e.target.value);
+                    setMatchAnalysis(null);
+                  }}
+                  placeholder="Paste the responsibilities and requirements here."
+                  maxLength={12000}
+                />
+              </label>
+              <Consent checked={matchConsent} onChange={setMatchConsent}>
+                I agree to send relevant text from the resume and job description to the model
+                provider to generate a comparison.
+              </Consent>
+              <button
+                className="button"
+                type="button"
+                disabled={busy || !id || !job.trim() || !matchConsent}
+                onClick={compare}
+              >
+                {isMatching ? 'Comparing…' : 'Compare with job'} <Icon name="arrow" />
+              </button>
+            </div>
+          </Panel>
+        </div>
+      </div>
+      {analysis && (
+        <div className="stack" style={{ marginTop: 18 }}>
+          <Panel
+            title="Resume review"
+            note="Model-generated ratings are indicative, not measured ATS outcomes."
+          >
+            <div className="resume-metrics">
+              <Metric label="Structure" value={score(analysis.atsScore)} />
+              <Metric label="Impact" value={score(analysis.impactScore)} />
+              <Metric label="Brevity" value={score(analysis.brevityScore)} />
+              <Metric label="Text clarity" value={score(analysis.latexStructureScore)} />
+            </div>
+            <div className="stack" style={{ marginTop: 17 }}>
+              <p className="report-text">{analysis.overallSummary}</p>
+              {analysis.voiceSummary && isSupported && (
+                <div>
+                  <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => (isSpeaking ? stop() : speak(analysis.voiceSummary))}
                   >
-                    {isSpeaking ? <span className="material-symbols-outlined text-[18px]">volume_off</span> : <span className="material-symbols-outlined text-[18px]">volume_up</span>}
+                    <Icon name="volume" />
+                    {isSpeaking ? 'Stop audio' : 'Read review aloud'}
                   </button>
                 </div>
-                <p className="font-body-lg text-body-lg text-secondary leading-relaxed italic">
-                  "{analysis.overallSummary}"
-                </p>
-              </article>
-
-              {/* Projects Table */}
-              <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-                <h4 className="font-headline-sm text-headline-sm text-primary flex items-center gap-md">
-                  <span className="material-symbols-outlined text-[20px]">work</span> Projects
-                </h4>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="border-b border-outline-variant text-[10px] font-bold uppercase tracking-widest text-secondary">
-                        <th className="pb-md pr-md">Project</th>
-                        <th className="pb-md pr-md">Stack</th>
-                        <th className="pb-md">Links</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {analysis.projects.map((p, i) => (
-                        <tr key={i} className="border-b border-outline-variant">
-                          <td className="py-md pr-md font-label-bold text-sm text-primary">{p.name}</td>
-                          <td className="py-md pr-md">
-                            <span className="text-[9px] font-bold text-secondary">{p.stack}</span>
-                          </td>
-                          <td className="py-md">
-                            <div className="flex gap-xs">
-                              {p.github && (
-                                <a href={p.github} target="_blank" rel="noreferrer" className="text-secondary hover:text-primary text-[10px] font-bold uppercase tracking-widest">
-                                  GitHub
-                                </a>
-                              )}
-                              {p.live && (
-                                <a href={p.live} target="_blank" rel="noreferrer" className="text-secondary hover:text-primary text-[10px] font-bold uppercase tracking-widest">
-                                  Live
-                                </a>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </article>
+              )}
             </div>
-          )}
-        </main>
-      </div>
-    </div>
+          </Panel>
+          <div className="equal-grid">
+            <Panel title="Strengths">
+              {list('Keep building on these', analysis.strengths) || <p>No strengths recorded.</p>}
+            </Panel>
+            <Panel title="Areas to improve">
+              {list('Consider these changes', analysis.weaknesses) || <p>No changes recorded.</p>}
+              {list('Priority changes', analysis.criticalFixes)}
+            </Panel>
+          </div>
+          <Panel title="Resume details">
+            <div className="stack">
+              {list('Metrics detected', analysis.metricsDetected)}
+              {list('Possible roles', analysis.recommendedRoles)}
+              {Array.isArray(analysis.allLinksFound) && analysis.allLinksFound.length > 0 && (
+                <div className="report-section">
+                  <h3>Links found</h3>
+                  {analysis.allLinksFound.map((x, i) => (
+                    <SafeLink key={i} href={x}>
+                      {x}
+                    </SafeLink>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(analysis.projects) && analysis.projects.length > 0 && (
+                <div className="report-section">
+                  <h3>Projects mentioned</h3>
+                  <ul className="feature-list">
+                    {analysis.projects.map((x, i) => (
+                      <li key={i}>
+                        <Icon name="document" />
+                        <div>
+                          <strong>{x.name}</strong>
+                          <p>{x.stack}</p>
+                          <p>{x.impact}</p>
+                          <div className="row">
+                            <SafeLink href={x.github}>Source</SafeLink>
+                            <SafeLink href={x.live}>Live link</SafeLink>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </Panel>
+        </div>
+      )}
+      {matchAnalysis && (
+        <div style={{ marginTop: 18 }}>
+          <Panel
+            title="Job comparison"
+            note="Suggestions are generated from the submitted text, not a prediction of hiring or rejection."
+          >
+            <div className="stack">
+              <Metric label="Indicative fit" value={score(matchAnalysis.matchScore)} />
+              <p className="report-text">{matchAnalysis.killRatioVerdict}</p>
+              {list('Potential gaps to address', matchAnalysis.topRejectionReasons)}
+              {Array.isArray(matchAnalysis.gapReport) && matchAnalysis.gapReport.length > 0 && (
+                <div className="report-section">
+                  <h3>Suggested next steps</h3>
+                  <ul className="feature-list">
+                    {matchAnalysis.gapReport.map((g, i) => (
+                      <li key={i}>
+                        <span className="tag">{g.importance}</span>
+                        <div>
+                          <strong>{g.missingSkill}</strong>
+                          <p>{g.fixAction}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </Panel>
+        </div>
+      )}
+    </>
   );
 }

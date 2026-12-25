@@ -5,163 +5,112 @@ interface UseVoiceOptions {
   pitch?: number;
   volume?: number;
   voiceName?: string;
+  initialEnabled?: boolean;
 }
 
-const isSynthesisSupported =
-  typeof window !== 'undefined' && 'speechSynthesis' in window;
+function synthesizer(): SpeechSynthesis | null {
+  return typeof window !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined'
+    ? window.speechSynthesis ?? null : null;
+}
 
 export function useVoice(options: UseVoiceOptions = {}) {
-  const { rate = 1.0, pitch = 1.0, volume = 0.9, voiceName } = options;
+  const { rate = 1, pitch = 1, volume = 0.9, voiceName, initialEnabled = true } = options;
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isEnabled, setIsEnabled] = useState(true);
+  const [isEnabled, setEnabled] = useState(initialEnabled);
+  const enabledRef = useRef(initialEnabled);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keepAlive = useRef<ReturnType<typeof setInterval> | null>(null);
+  const generation = useRef(0);
 
-  useEffect(() => {
-    if (!isSynthesisSupported) return;
-    const loadVoices = () => {
-      try {
-        setVoices(window.speechSynthesis.getVoices());
-      } catch (e) {
-        console.error('[PrepMate] Failed to get speech voices:', e);
-      }
-    };
-    loadVoices();
-    try {
-      if (window.speechSynthesis.onvoiceschanged !== undefined) {
-        window.speechSynthesis.onvoiceschanged = loadVoices;
-      }
-    } catch (e) {
-      console.warn('[PrepMate] Failed to bind onvoiceschanged:', e);
-    }
+  const clearTimers = useCallback(() => {
+    if (pending.current !== null) clearTimeout(pending.current);
+    if (keepAlive.current !== null) clearInterval(keepAlive.current);
+    pending.current = null; keepAlive.current = null;
   }, []);
 
-  const getPreferredVoice = useCallback(() => {
-    if (voices.length === 0) return null;
-    if (voiceName) {
-      const match = voices.find((v) => v.name.includes(voiceName));
-      if (match) return match;
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    clearTimers();
+    if (utteranceRef.current) {
+      utteranceRef.current.onstart = null;
+      utteranceRef.current.onend = null;
+      utteranceRef.current.onerror = null;
+      try { synthesizer()?.cancel(); } catch { /* Browser may not provide speech. */ }
+      utteranceRef.current = null;
     }
-    // Prefer natural-sounding English voices
-    const preferred = voices.find(
-      (v) => v.lang.startsWith('en') && (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('Samantha'))
-    );
-    return preferred || voices.find((v) => v.lang.startsWith('en')) || voices[0];
-  }, [voiceName, voices]);
-
-  const resumeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const speak = useCallback(
-    (text: string) => {
-      if (!isSynthesisSupported || !isEnabled || !text.trim()) return;
-
-      try {
-        // Cancel any ongoing speech
-        window.speechSynthesis.cancel();
-
-        // Clear any existing iOS resume interval
-        if (resumeIntervalRef.current) {
-          clearInterval(resumeIntervalRef.current);
-          resumeIntervalRef.current = null;
-        }
-
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.rate = rate;
-        utterance.pitch = pitch;
-        utterance.volume = volume;
-
-        const voice = getPreferredVoice();
-        if (voice) utterance.voice = voice;
-
-        utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => {
-          setIsSpeaking(false);
-          if (resumeIntervalRef.current) {
-            clearInterval(resumeIntervalRef.current);
-            resumeIntervalRef.current = null;
-          }
-        };
-        utterance.onerror = () => {
-          setIsSpeaking(false);
-          if (resumeIntervalRef.current) {
-            clearInterval(resumeIntervalRef.current);
-            resumeIntervalRef.current = null;
-          }
-        };
-
-        utteranceRef.current = utterance;
-
-        // iOS Safari workaround: speechSynthesis silently pauses after ~15s.
-        // Periodically call resume() to keep it alive.
-        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-        // Small delay after cancel for iOS compatibility
-        const startSpeaking = () => {
-          window.speechSynthesis.speak(utterance);
-          if (isIOS) {
-            resumeIntervalRef.current = setInterval(() => {
-              if (window.speechSynthesis.speaking) {
-                window.speechSynthesis.pause();
-                window.speechSynthesis.resume();
-              } else {
-                if (resumeIntervalRef.current) {
-                  clearInterval(resumeIntervalRef.current);
-                  resumeIntervalRef.current = null;
-                }
-              }
-            }, 10000);
-          }
-        };
-
-        if (isIOS) {
-          setTimeout(startSpeaking, 100);
-        } else {
-          startSpeaking();
-        }
-      } catch (e) {
-        console.error('[PrepMate] Speech synthesis speak failed:', e);
-        setIsSpeaking(false);
-      }
-    },
-    [isEnabled, rate, pitch, volume, getPreferredVoice]
-  );
+  }, [clearTimers]);
 
   const stop = useCallback(() => {
-    if (!isSynthesisSupported) return;
-    try {
-      window.speechSynthesis.cancel();
-    } catch (e) {
-      console.error('[PrepMate] Speech synthesis cancel failed:', e);
-    }
-    if (resumeIntervalRef.current) {
-      clearInterval(resumeIntervalRef.current);
-      resumeIntervalRef.current = null;
-    }
-    setIsSpeaking(false);
-  }, []);
+    cancel(); setIsSpeaking(false);
+  }, [cancel]);
 
-  const toggle = useCallback(() => {
-    if (isSpeaking) stop();
-    setIsEnabled((prev) => !prev);
-  }, [isSpeaking, stop]);
+  const setIsEnabled = useCallback((value: boolean) => {
+    enabledRef.current = value; setEnabled(value);
+    if (!value) stop();
+  }, [stop]);
 
-  // Cleanup on unmount
   useEffect(() => {
+    const speech = synthesizer();
+    if (!speech) return;
+    const load = () => { try { setVoices(speech.getVoices()); } catch { /* Voice list is optional. */ } };
+    load();
+    speech.addEventListener?.('voiceschanged', load);
     return () => {
-      if (isSynthesisSupported) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch (e) {
-          // ignore
+      speech.removeEventListener?.('voiceschanged', load);
+      cancel();
+    };
+  }, [cancel]);
+
+  const speak = useCallback((text: string) => {
+    const speech = synthesizer();
+    if (!speech || !enabledRef.current || !text.trim()) return;
+    stop();
+    setError(null);
+    const id = generation.current;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = Math.min(10, Math.max(0.1, rate));
+    utterance.pitch = Math.min(2, Math.max(0, pitch));
+    utterance.volume = Math.min(1, Math.max(0, volume));
+    const voice = (voiceName ? voices.find(v => v.name.includes(voiceName)) : null)
+      ?? voices.find(v => v.lang.startsWith('en') && v.localService)
+      ?? voices.find(v => v.lang.startsWith('en')) ?? voices[0];
+    if (voice) utterance.voice = voice;
+    const finish = () => {
+      if (generation.current !== id) return;
+      clearTimers(); utteranceRef.current = null; setIsSpeaking(false);
+    };
+    utterance.onstart = () => { if (generation.current === id) setIsSpeaking(true); };
+    utterance.onend = finish;
+    utterance.onerror = () => {
+      if (generation.current === id) setError('Speech playback is unavailable. You can read the question instead.');
+      finish();
+    };
+    utteranceRef.current = utterance;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const start = () => {
+      pending.current = null;
+      if (generation.current !== id || !enabledRef.current) return;
+      try {
+        speech.speak(utterance);
+        if (isIOS) {
+          keepAlive.current = setInterval(() => {
+            if (generation.current !== id) { clearTimers(); return; }
+            if (speech.speaking && speech.paused) speech.resume();
+          }, 10000);
         }
-      }
-      if (resumeIntervalRef.current) {
-        clearInterval(resumeIntervalRef.current);
-        resumeIntervalRef.current = null;
+      } catch {
+        setError('Speech playback is unavailable. You can read the question instead.');
+        finish();
       }
     };
-  }, []);
+    if (isIOS) pending.current = setTimeout(start, 100);
+    else start();
+  }, [rate, pitch, volume, voiceName, voices, stop, clearTimers]);
 
-  return { speak, stop, toggle, isSpeaking, isEnabled, setIsEnabled, isSupported: isSynthesisSupported };
+  const toggle = useCallback(() => setIsEnabled(!enabledRef.current), [setIsEnabled]);
+  return { speak, stop, toggle, isSpeaking, isEnabled, setIsEnabled, isSupported: synthesizer() !== null, error };
 }

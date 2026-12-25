@@ -1,314 +1,300 @@
-import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useSettingsStore, type ThemeMode } from '../../store/settingsStore';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
-import { useResumeStore } from '../../store/resumeStore';
-import Toggle from '../../components/common/Toggle';
-import { resumeAPI, authAPI } from '../../api/client';
-
+import { useSettingsStore, type ThemeMode } from '../../store/settingsStore';
+import { authAPI } from '../../api/client';
+import { PageHeading, Panel, Notice, Icon, message } from '../../components/common/Workbench';
 export default function SettingsPage() {
-  const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
-  const resume = useResumeStore();
-  const {
-    difficulty,
-    setDifficulty,
-    targetRoles,
-    addRole,
-    removeRole,
-    strictTiming,
-    toggleStrictTiming,
-    audioFeedback,
-    toggleAudioFeedback,
-    theme,
-    setTheme,
-  } = useSettingsStore();
-
-  const [newRole, setNewRole] = useState('');
-  const [showAddRole, setShowAddRole] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [firstName, setFirstName] = useState(user?.firstName || '');
-  const [lastName, setLastName] = useState(user?.lastName || '');
-  const [isUpdating, setIsUpdating] = useState(false);
-  const settingsFileRef = useRef<HTMLInputElement>(null);
-
-  const handleSettingsUpload = async (file: File) => {
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File too large. Max 5MB.');
-      return;
-    }
-    setUploadError(null);
-    resume.setUploading(true);
-    resume.setFile({ name: file.name, size: file.size });
+  const navigate = useNavigate(),
+    { user, logout, updateUser } = useAuthStore(),
+    settings = useSettingsStore();
+  const [first, setFirst] = useState(user?.firstName ?? ''),
+    [last, setLast] = useState(user?.lastName ?? ''),
+    [role, setRole] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [status, setStatus] = useState(''),
+    [confirmDelete, setConfirmDelete] = useState(false),
+    [deleteText, setDeleteText] = useState(''),
+    [deleting, setDeleting] = useState(false),
+    [deleteError, setDeleteError] = useState('');
+  useEffect(() => {
+    setFirst(user?.firstName ?? '');
+    setLast(user?.lastName ?? '');
+  }, [user?.id, user?.firstName, user?.lastName]);
+  const deleteAccount = async () => {
+    if (deleteText !== 'DELETE' || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      const { data } = await resumeAPI.upload(file);
-      resume.setParsedData({ skills: data.skills || [], experience: [] });
-    } catch (err) {
-      console.error('Upload failed:', err);
-      resume.setFile(null);
-      resume.setParsedData(null);
-      setUploadError('Upload failed. Please try again.');
+      await authAPI.deleteAccount();
+      await logout();
+      navigate('/', { replace: true });
+    } catch (e) {
+      setDeleteError(message(e, 'Roundcraft could not delete your account.'));
     } finally {
-      resume.setUploading(false);
+      setDeleting(false);
     }
   };
-
-  const initials = user
-    ? `${(user.firstName || '')[0] || ''}${(user.lastName || '')[0] || ''}`.toUpperCase() || '?'
-    : '?';
-
-  const handleLogout = async () => {
-    await logout();
-    navigate('/');
-  };
-
-  const handleAddRole = () => {
-    if (newRole.trim() && !targetRoles.includes(newRole.trim())) {
-      addRole(newRole.trim());
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!first.trim() || !last.trim()) return setError('Please enter both names.');
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const r = await authAPI.updateProfile({ firstName: first.trim(), lastName: last.trim() });
+      updateUser({
+        firstName: r.data?.firstName || first.trim(),
+        lastName: r.data?.lastName || last.trim(),
+      });
+      setStatus('Profile updated.');
+    } catch (e) {
+      setError(message(e, 'Could not update your profile.'));
+    } finally {
+      setBusy(false);
     }
-    setNewRole('');
-    setShowAddRole(false);
   };
-
-  const themeOptions: { value: ThemeMode; label: string; icon: string }[] = [
-    { value: 'light', label: 'Light', icon: 'light_mode' },
-    { value: 'dark', label: 'Dark', icon: 'dark_mode' },
-    { value: 'system', label: 'System', icon: 'monitor' },
-  ];
-
   return (
-    <div className="w-full pb-xl animate-fade-in">
-      <header className="mb-xl flex justify-between items-end">
-        <section className="flex flex-col gap-sm md:gap-md mb-lg md:mb-xl">
-          <h1 className="font-display text-display text-primary leading-none tracking-tighter">Settings</h1>
-          <p className="font-body-lg text-body-lg text-secondary">Manage your account and application preferences.</p>
-        </section>
-      </header>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg">
-        {/* Left Column: Profile & Resume */}
-        <div className="lg:col-span-7 flex flex-col gap-lg">
-          {/* Profile */}
-          <section className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding">
-            <h3 className="font-headline-md text-headline-md text-primary mb-lg border-b border-outline-variant pb-sm">Your Profile</h3>
-            <div className="flex items-center gap-lg mb-xl">
-              <div className="w-24 h-24 rounded-full overflow-hidden bg-surface border border-outline-variant shrink-0 flex items-center justify-center">
-                <span className="font-headline-md text-headline-md text-primary">{initials}</span>
-              </div>
-              <div className="flex flex-col gap-sm">
-                <p className="font-label-bold text-label-bold text-primary">{user?.firstName} {user?.lastName}</p>
-                <p className="font-label-sm text-label-sm text-secondary">{user?.email || 'No email set'}</p>
+    <>
+      <PageHeading
+        kicker="Workspace / Preferences"
+        title="Settings"
+        description="Manage your account and the defaults for your next practice session."
+      />
+      <div className="grid-two">
+        <div className="stack">
+          <Panel title="Your profile">
+            <div className="profile-line" style={{ borderTop: 0, paddingTop: 0, marginBottom: 20 }}>
+              <span className="avatar">{user?.firstName?.[0] || 'R'}</span>
+              <div>
+                <strong>
+                  {user?.firstName} {user?.lastName}
+                </strong>
+                <small>{user?.email}</small>
               </div>
             </div>
-            <form className="flex flex-col gap-md" onSubmit={async (e) => {
-              e.preventDefault();
-              setIsUpdating(true);
-              try {
-                const { data } = await authAPI.updateProfile({ firstName, lastName });
-                useAuthStore.getState().updateUser({
-                  firstName: data.firstName,
-                  lastName: data.lastName,
-                });
-                setSaveStatus('saved');
-                setTimeout(() => setSaveStatus('idle'), 3000);
-              } catch (error) {
-                console.error("Profile update failed:", error);
-              } finally {
-                setIsUpdating(false);
-              }
-            }}>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
-                <div className="flex flex-col gap-sm">
-                  <label className="font-label-bold text-label-sm text-secondary uppercase tracking-widest">First Name</label>
-                  <input
-                    type="text"
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    className="w-full bg-surface-container-lowest border border-outline-variant rounded-pebble px-md py-sm font-body-md text-body-md text-primary focus:border-primary outline-none"
-                  />
-                </div>
-                <div className="flex flex-col gap-sm">
-                  <label className="font-label-bold text-label-sm text-secondary uppercase tracking-widest">Last Name</label>
-                  <input
-                    type="text"
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    className="w-full bg-surface-container-lowest border border-outline-variant rounded-pebble px-md py-sm font-body-md text-body-md text-primary focus:border-primary outline-none"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                disabled={isUpdating}
-                className="bg-primary text-on-primary border border-primary px-lg py-md rounded-pebble font-label-bold text-label-bold transition-colors"
-              >
-                {isUpdating ? 'Updating...' : 'Save Changes'}
+            <form className="stack" onSubmit={save}>
+              {error && <Notice kind="error">{error}</Notice>}
+              {status && <Notice kind="success">{status}</Notice>}
+              <label className="field">
+                <span>First name</span>
+                <input
+                  required
+                  maxLength={80}
+                  autoComplete="given-name"
+                  value={first}
+                  onChange={(e) => setFirst(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Last name</span>
+                <input
+                  required
+                  maxLength={80}
+                  autoComplete="family-name"
+                  value={last}
+                  onChange={(e) => setLast(e.target.value)}
+                />
+              </label>
+              <button className="button" disabled={busy}>
+                {busy ? 'Saving…' : 'Save profile'}
               </button>
             </form>
-            <div className="mt-md flex justify-end items-center gap-md">
-              {saveStatus === 'saved' && <span className="font-label-sm text-label-sm text-primary animate-fade-in">Saved!</span>}
+          </Panel>
+          <Panel title="Resume and data">
+            <div className="stack">
+              <p>Review, replace or delete your saved resume from the resume workspace.</p>
+              <Link to="/resume" className="button secondary">
+                Manage resume <Icon name="arrow" />
+              </Link>
+              <Link className="text-link" to="/privacy">
+                Read data processing details
+              </Link>
             </div>
-          </section>
-
-          {/* Resume Management Pebble */}
-          <section className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding">
-            <h3 className="font-headline-md text-headline-md text-primary mb-lg border-b border-outline-variant pb-sm">Your Resume</h3>
-            <p className="font-body-md text-body-md text-secondary mb-md">Your resume is used to tailor interview questions to your experience.</p>
-
-            {resume.file ? (
-              <div className="bg-surface border border-outline-variant rounded-pebble p-md flex items-center justify-between mb-md">
-                <div className="flex items-center gap-md">
-                  <span className="material-symbols-outlined text-secondary text-headline-lg">description</span>
-                  <div>
-                    <p className="font-label-bold text-label-bold text-primary">{resume.file.name}</p>
-                    <p className="font-label-sm text-label-sm text-secondary">{(resume.file.size / 1024 / 1024).toFixed(1)} MB</p>
-                  </div>
-                </div>
-                <button
-                  aria-label="Delete Resume"
-                  onClick={() => { resume.setFile(null); resume.setParsedData(null); }}
-                  className="text-error hover:text-on-error-container transition-colors p-sm rounded-full hover:bg-error-container"
-                >
-                  <span className="material-symbols-outlined">delete</span>
-                </button>
-              </div>
-            ) : (
-              <p className="font-label-sm text-label-sm text-secondary mb-md opacity-60">No resume uploaded yet.</p>
-            )}
-
-            <div
-              onClick={() => settingsFileRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (e.dataTransfer.files[0]) handleSettingsUpload(e.dataTransfer.files[0]);
-              }}
-              className="border-2 border-dashed border-outline-variant rounded-pebble p-lg flex flex-col items-center justify-center text-center gap-sm bg-surface-container-lowest cursor-pointer hover:border-primary transition-colors group"
-            >
-              {resume.isUploading ? (
+          </Panel>
+          <Panel title="Sign out">
+            <div className="row between">
+              <p>End this browser session.</p>
+              <button
+                type="button"
+                className="button danger"
+                onClick={async () => {
+                  await logout();
+                  navigate('/');
+                }}
+              >
+                <Icon name="logout" /> Sign out
+              </button>
+            </div>
+          </Panel>
+          <Panel title="Delete account data">
+            <div className="stack">
+              <p>
+                This permanently deletes your stored Roundcraft profile, sessions, feedback and
+                resume data. It does not delete your external Firebase identity or data retained by
+                model providers.
+              </p>
+              {confirmDelete ? (
                 <>
-                  <span className="material-symbols-outlined text-primary animate-spin text-headline-lg">sync</span>
-                  <p className="font-label-bold text-label-bold text-primary">Uploading...</p>
+                  <Notice>Deletion cannot be undone.</Notice>
+                  <label className="field">
+                    <span>Type DELETE to confirm</span>
+                    <input
+                      value={deleteText}
+                      onChange={(e) => setDeleteText(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </label>
+                  {deleteError && <Notice kind="error">{deleteError}</Notice>}
+                  <div className="row">
+                    <button
+                      className="button danger"
+                      type="button"
+                      disabled={deleteText !== 'DELETE' || deleting}
+                      onClick={deleteAccount}
+                    >
+                      {deleting ? 'Deleting…' : 'Permanently delete account data'}
+                    </button>
+                    <button
+                      className="button secondary"
+                      type="button"
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setDeleteText('');
+                        setDeleteError('');
+                      }}
+                      disabled={deleting}
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </>
               ) : (
-                <>
-                  <span className="material-symbols-outlined text-secondary group-hover:text-primary transition-colors text-headline-lg">upload_file</span>
-                  <p className="font-label-bold text-label-bold text-primary group-hover:text-primary transition-colors">Click to upload or drag and drop</p>
-                  <p className="font-label-sm text-label-sm text-secondary">PDF, DOCX up to 5MB</p>
-                </>
+                <button
+                  type="button"
+                  className="button danger"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Delete account data
+                </button>
               )}
             </div>
-            {uploadError && <p className="font-label-sm text-label-sm text-error mt-xs">{uploadError}</p>}
-            <input
-              ref={settingsFileRef}
-              type="file"
-              accept=".pdf,.docx"
-              onChange={(e) => e.target.files?.[0] && handleSettingsUpload(e.target.files[0])}
-              className="hidden"
-            />
-          </section>
+          </Panel>
         </div>
-
-        {/* Right Column: Preferences */}
-        <div className="lg:col-span-5 flex flex-col gap-lg">
-          {/* Interview Preferences */}
-          <section className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding">
-            <h3 className="font-headline-md text-headline-md text-primary mb-lg border-b border-outline-variant pb-sm">Interview Settings</h3>
-            <div className="flex flex-col gap-lg">
-              <div className="flex flex-col gap-sm">
-                <label className="font-label-bold text-label-bold text-primary">Default Difficulty</label>
-                <div className="flex flex-wrap gap-sm">
-                  {(['beginner', 'intermediate', 'advanced'] as const).map((level) => (
+        <div className="stack">
+          <Panel title="Practice defaults">
+            <div className="stack">
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 9 }}>
+                  Difficulty
+                </div>
+                <div className="segmented">
+                  {(['beginner', 'intermediate', 'advanced'] as const).map((d) => (
                     <button
-                      key={level}
-                      onClick={() => setDifficulty(level)}
-                      className={
-                        difficulty === level
-                          ? 'bg-primary text-on-primary border border-primary px-md py-xs rounded-full font-label-sm text-label-sm transition-colors'
-                          : 'bg-surface-container-lowest border border-outline-variant px-md py-xs rounded-full font-label-sm text-label-sm text-primary hover:border-primary transition-colors'
-                      }
+                      type="button"
+                      key={d}
+                      aria-pressed={settings.difficulty === d}
+                      onClick={() => settings.setDifficulty(d)}
                     >
-                      {level.charAt(0).toUpperCase() + level.slice(1)}
+                      {d[0].toUpperCase() + d.slice(1)}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="flex flex-col gap-sm">
-                <label className="font-label-bold text-label-bold text-primary">Target Roles</label>
-                <div className="flex flex-wrap gap-sm">
-                  {targetRoles.map((role) => (
-                    <span key={role} className="bg-surface-container border border-outline-variant px-md py-xs rounded-full font-label-sm text-label-sm text-primary flex items-center gap-xs">
-                      {role}
-                      <button onClick={() => removeRole(role)} className="hover:text-error flex items-center justify-center">
-                        <span className="material-symbols-outlined text-[16px]">close</span>
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 8 }}>
+                  Target roles
+                </div>
+                <div className="tags">
+                  {settings.targetRoles.map((r) => (
+                    <span key={r} className="tag">
+                      {r}
+                      <button
+                        type="button"
+                        aria-label={'Remove role ' + r}
+                        onClick={() => settings.removeRole(r)}
+                      >
+                        <Icon name="close" size={13} />
                       </button>
                     </span>
                   ))}
-                  {showAddRole ? (
-                    <div className="flex items-center gap-xs">
-                      <input
-                        className="border border-outline-variant rounded-full px-md py-xs font-label-sm text-label-sm bg-surface-container-lowest text-on-background focus:border-primary outline-none w-40"
-                        placeholder="e.g. Data Engineer"
-                        value={newRole}
-                        onChange={(e) => setNewRole(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleAddRole()}
-                        autoFocus
-                      />
-                      <button onClick={handleAddRole} className="text-primary flex items-center"><span className="material-symbols-outlined text-[16px]">add</span></button>
-                      <button onClick={() => { setShowAddRole(false); setNewRole(''); }} className="text-secondary flex items-center"><span className="material-symbols-outlined text-[16px]">close</span></button>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => setShowAddRole(true)}
-                      className="border border-dashed border-outline-variant px-md py-xs rounded-full font-label-sm text-label-sm text-secondary hover:text-primary hover:border-primary transition-colors flex items-center gap-xs"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">add</span> Add Role
-                    </button>
-                  )}
                 </div>
-              </div>
-              <div className="border-t border-outline-variant mt-sm">
-                <Toggle checked={strictTiming} onChange={toggleStrictTiming} label="Strict Timing" description="Enforce time limits during practice interviews." />
-              </div>
-              <Toggle checked={audioFeedback} onChange={toggleAudioFeedback} label="Audio Feedback" description="Voice feedback during practice interviews." />
-            </div>
-          </section>
-
-          {/* Appearance — Theme Switcher */}
-          <section className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding">
-            <h3 className="font-headline-md text-headline-md text-primary mb-lg border-b border-outline-variant pb-sm">Appearance</h3>
-            <div className="flex flex-col gap-md">
-              <p className="font-label-bold text-label-bold text-primary">Theme</p>
-              <p className="font-label-sm text-label-sm text-secondary -mt-sm">Choose your preferred color scheme.</p>
-              <div className="flex bg-surface-container border border-outline-variant rounded-full p-xs">
-                {themeOptions.map(({ value, label, icon }) => (
-                  <button
-                    key={value}
-                    onClick={() => setTheme(value)}
-                    className={`flex-1 px-md py-sm rounded-full font-label-sm text-label-sm transition-all flex items-center justify-center gap-xs ${
-                      theme === value
-                        ? 'bg-surface-container-lowest text-primary shadow-sm'
-                        : 'text-secondary hover:text-primary'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[16px]">{icon}</span>
-                    {label}
+                <form
+                  className="row"
+                  style={{ marginTop: 10 }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const r = role.trim();
+                    if (r && !settings.targetRoles.includes(r)) {
+                      settings.addRole(r);
+                      setRole('');
+                    }
+                  }}
+                >
+                  <label className="field" style={{ flex: 1 }}>
+                    <span className="sr-only">Add target role</span>
+                    <input
+                      placeholder="Add a role"
+                      maxLength={80}
+                      value={role}
+                      onChange={(e) => setRole(e.target.value)}
+                    />
+                  </label>
+                  <button className="button secondary" disabled={!role.trim()}>
+                    Add
                   </button>
-                ))}
+                </form>
+              </div>
+              <div className="setting-row">
+                <div>
+                  <strong>Strict timing</strong>
+                  <p>Conclude editing when a question timer ends.</p>
+                </div>
+                <button
+                  type="button"
+                  className="switch"
+                  role="switch"
+                  aria-label="Strict timing"
+                  aria-checked={settings.strictTiming}
+                  onClick={settings.toggleStrictTiming}
+                />
+              </div>
+              <div className="setting-row">
+                <div>
+                  <strong>Audio feedback</strong>
+                  <p>Read evaluated answers aloud when supported.</p>
+                </div>
+                <button
+                  type="button"
+                  className="switch"
+                  role="switch"
+                  aria-label="Audio feedback"
+                  aria-checked={settings.audioFeedback}
+                  onClick={settings.toggleAudioFeedback}
+                />
               </div>
             </div>
-          </section>
-
-          {/* Sign Out */}
-          <section className="mt-auto pt-lg">
-            <button onClick={handleLogout} className="text-error font-label-bold text-label-bold hover:underline transition-all flex items-center gap-xs">
-              <span className="material-symbols-outlined text-[18px]">logout</span> Sign Out
-            </button>
-          </section>
+          </Panel>
+          <Panel title="Appearance">
+            <div className="segmented">
+              {(['system', 'light', 'dark'] as ThemeMode[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={settings.theme === t}
+                  onClick={() => settings.setTheme(t)}
+                >
+                  {t[0].toUpperCase() + t.slice(1)}
+                </button>
+              ))}
+            </div>
+            <p className="helper" style={{ marginTop: 10 }}>
+              Your preferences are saved in this browser where available.
+            </p>
+          </Panel>
         </div>
       </div>
-    </div>
+    </>
   );
 }

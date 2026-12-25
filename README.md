@@ -1,66 +1,97 @@
-# PrepMate AI
+# Roundcraft
 
-Adaptive AI-powered interview preparation platform combining a React/TypeScript frontend and a FastAPI/SQLAlchemy backend. Simulates technical and HR interviews with resume parsing, follow-up questioning, voice hooks, and performance analytics.
+Practice interviews, review your resume and see where you can improve.
 
-## Features
+Roundcraft is an interview preparation workspace built with React, TypeScript and FastAPI. It helps candidates prepare for a role, answer practice questions, get structured feedback and track their own practice history.
 
-- **Multi-Provider AI Fallback** — Automatic failover chain: Gemini 2.5 Flash, Groq Llama-3.3-70B, OpenRouter Gemini, and Cerebras Llama-3.1
-- **Dynamic Follow-up Questioning** — Adapts difficulty and follow-ups based on prior answers
-- **Resume Parsing & Audit** — Extracts text and skills from PDF/DOCX uploads (`pypdf`, `python-docx`)
-- **Voice Integration** — Text-to-speech and speech-to-text hooks (`useVoice`, `useSpeechToText`)
-- **Company-Specific Prep & Analytics** — Role/company setup, feedback reports, and progress dashboards
-- **Hybrid Auth** — Firebase Auth + JWT session handling
+## What you can do
 
-## Project Structure
+- Create a practice session for a role and company. Choose the interview style and difficulty.
+- Answer questions in writing, or use speech recognition where the browser supports it.
+- Review a PDF or DOCX resume and compare it with a job description after consenting to AI processing.
+- Explore company preparation suggestions, review completed sessions and export feedback.
 
-```text
-frontend/
-  src/
-    api/          # Typed Axios client
-    components/   # Shared UI components (Pebble design system, Lottie identity)
-    hooks/        # Voice and speech-to-text hooks
-    layouts/      # App, Auth, and Interview layouts
-    pages/        # Dashboard, MockInterview, ResumeUpload, Analytics, CompanyPrep, Feedback
-    store/        # Zustand state stores
-    styles/       # Tailwind CSS and typography tokens
-backend/
-  app/
-    api/          # Interview session routes
-    auth/         # JWT and Firebase authentication routes
-    analytics/    # Performance analytics routes
-    core/         # App configuration
-    db/           # SQLAlchemy database setup
-    models/       # ORM models
-    resume/       # Resume upload and parsing routes
-    services/     # Multi-provider AI fallback service
+AI-generated questions, scores and suggestions are coaching aids, not hiring decisions. They can be incorrect and do not predict employment outcomes. Company guides are generated from model knowledge, not verified live company information.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["React + TypeScript"] --> API["FastAPI"]
+    Browser --> Speech["Optional browser speech"]
+    API --> Auth["Local JWT / optional Firebase Auth"]
+    API --> DB["SQLAlchemy: SQLite or PostgreSQL"]
+    API --> AI["Validated response + provider fallback"]
+    AI --> Gemini
+    AI --> Groq
+    AI --> OpenRouter
+    AI --> Cerebras
 ```
 
-## Setup
+## Get started locally
 
-### Backend
+Prerequisites: Node.js 24.15+ LTS, Python 3.12, npm and Git.
 
-```bash
+Install the frontend and E2E tools:
+
+```sh
+npm ci
+npm ci --prefix frontend
+```
+
+Create an isolated Python environment and copy the backend example configuration:
+
+```sh
 cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 cp .env.example .env
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
 ```
 
-Provide your own `firebase-service-account.json` locally if using Firebase Admin features (gitignored).
+Read the example configuration before starting. The local database uses SQLite by default. Supply your own AI provider key only if you want real AI processing. Do not use production credentials or private documents for testing. To start:
 
-### Frontend
+```sh
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
 
-```bash
-cd frontend
-cp .env.example .env
-npm install
+In a separate terminal at the repository root:
+
+```sh
 npm run dev
 ```
 
-## Tech Stack
+Open the local URL printed by Vite. The frontend defaults to the local backend in development; optional Firebase configuration is not required for email/password login through the local API.
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, Zustand, Framer Motion, GSAP, Recharts, Lottie
-- **Backend:** Python, FastAPI, SQLAlchemy, PostgreSQL/SQLite, `httpx`, `pypdf`, `python-docx`
-- **AI Providers:** Gemini 2.5 Flash, Groq Llama-3.3-70B, OpenRouter, Cerebras
-- **Deployment:** Vercel (`frontend/vercel.json`, `vercel.json`) and Render (`backend/render.yaml`)
+## Checks
+
+```sh
+npm run test:frontend
+npm run build
+cd backend && python -m unittest discover -s tests -v
+```
+
+Browser checks use mocked API responses. They never call a model provider, Firebase, or a production service:
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+For a locally installed Chromium executable, set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH to its path.
+
+The optional local integration harness exercises a real FastAPI service, isolated SQLite database and production frontend without real provider calls:
+
+```sh
+npm run test:integration
+```
+
+Install the local backend environment and browser dependency first. This command uses deterministic model stubs and synthetic test data.
+
+## Documentation
+
+- [Architecture and request flow](docs/ARCHITECTURE.md)
+- [Configuration and deployment checklist](docs/DEPLOYMENT.md)
+- [Testing and limitations](docs/QUALITY.md)
+
+Maintainer: **Anurag Mishra**. Roundcraft continues the PrepMate AI source and Git history. Dependency and asset licenses remain with their respective owners.

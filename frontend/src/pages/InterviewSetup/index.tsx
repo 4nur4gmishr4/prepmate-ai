@@ -1,255 +1,238 @@
-import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useInterviewStore } from '../../store/interviewStore';
+import { useState, useEffect, type FormEvent } from 'react';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { interviewAPI } from '../../api/client';
-import NeuralLoader from '../../components/common/NeuralLoader';
+import { useInterviewStore } from '../../store/interviewStore';
+import { useResumeStore } from '../../store/resumeStore';
+import { useSettingsStore } from '../../store/settingsStore';
+import {
+  PageHeading,
+  Panel,
+  Consent,
+  Notice,
+  Icon,
+  message,
+  Loading,
+} from '../../components/common/Workbench';
 
-const POPULAR_ROLES = [
-  'Software Engineer', 'Product Manager', 'Data Scientist', 'Frontend Developer', 'Backend Engineer',
-  'Fullstack Developer', 'System Architect', 'UI/UX Designer', 'DevOps Engineer', 'AI Researcher'
-];
-
-const POPULAR_COMPANIES = [
-  'Google', 'Amazon', 'Meta', 'Netflix', 'Microsoft',
-  'Apple', 'Stripe', 'OpenAI', 'Tesla', 'Airbnb'
-];
-
-export default function InterviewSetupPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const searchParams = new URLSearchParams(location.search);
-  const companyParam = searchParams.get('company');
-
-  const setupSession = useInterviewStore((s) => s.setupSession);
-  const setQuestions = useInterviewStore((s) => s.setQuestions);
-  
-  const [selectedRole, setSelectedRole] = useState('Senior Software Engineer');
-  const [selectedCompany, setSelectedCompany] = useState(companyParam || 'Google');
-  const [selectedPersona, setSelectedPersona] = useState('analytical');
-  const [rigorLevel, setRigorLevel] = useState(4);
-  const [loading, setLoading] = useState(false);
-
-  const rigorLabels = ['Baseline', 'Standard', 'Advanced', 'Expert', 'Bar Raiser'];
-
-  const handleStart = async () => {
-    if (!selectedRole || !selectedCompany) return;
+const styles = [
+  { id: 'conversational', title: 'Conversational', detail: 'Clear, approachable prompts.' },
+  { id: 'analytical', title: 'Analytical', detail: 'Detailed reasoning and decisions.' },
+  { id: 'challenging', title: 'Challenging', detail: 'More probing questions.' },
+] as const;
+export default function InterviewSetup() {
+  const [params] = useSearchParams(),
+    navigate = useNavigate();
+  const { difficulty, targetRoles, strictTiming, audioFeedback } = useSettingsStore();
+  const { setupSession, setQuestions, startSession, sessionId, status, reset, restoreSession } =
+    useInterviewStore();
+  const { parsedData, loadLatest } = useResumeStore();
+  const [role, setRole] = useState(targetRoles[0] || 'Software Engineer'),
+    [company, setCompany] = useState(params.get('company') || ''),
+    [persona, setPersona] = useState('analytical'),
+    [rigor, setRigor] = useState(difficulty === 'beginner' ? 1 : difficulty === 'advanced' ? 5 : 3),
+    [includeSkills, setIncludeSkills] = useState(false),
+    [consent, setConsent] = useState(false),
+    [loading, setLoading] = useState(false),
+    [error, setError] = useState('');
+  useEffect(() => {
+    void loadLatest().catch(() => {});
+  }, [loadLatest]);
+  useEffect(() => {
+    if (!sessionId) void restoreSession().catch(() => {});
+  }, [restoreSession, sessionId]);
+  const skills = parsedData?.skills ?? [];
+  const begin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (loading || !role.trim() || !company.trim() || !consent) return;
     setLoading(true);
+    setError('');
     try {
-      const { data } = await interviewAPI.setup({
-        role: selectedRole,
-        company: selectedCompany,
-        persona: selectedPersona,
-        rigorLevel: rigorLevel,
+      const config = {
+        role: role.trim(),
+        company: company.trim(),
+        persona,
+        rigorLevel: rigor,
+        skills: includeSkills ? skills : [],
+        consent: true as const,
+      };
+      const { data } = await interviewAPI.setup(config);
+      if (!data?.sessionId) throw new Error('Invalid session response');
+      setupSession({
+        sessionId: data.sessionId,
+        role: config.role,
+        company: config.company,
+        persona,
       });
-
-      if (data.sessionId) {
-        setupSession({
-          sessionId: data.sessionId,
-          role: selectedRole,
-          company: selectedCompany,
-          persona: selectedPersona,
-        });
-
-        const qRes = await interviewAPI.getQuestions(data.sessionId);
-        setQuestions(qRes.data);
-        navigate('/interview/session');
-      }
-    } catch (error) {
-      console.error('Failed to setup interview:', error);
+      const q = await interviewAPI.getQuestions(data.sessionId);
+      if (!Array.isArray(q.data) || !q.data.length) throw new Error('No questions returned');
+      setQuestions(q.data);
+      startSession();
+      navigate('/interview/session');
+    } catch (e) {
+      setError(message(e, 'Could not create practice questions. Please try again.'));
     } finally {
       setLoading(false);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <NeuralLoader message="Preparing your interview session..." />
-      </div>
-    );
-  }
-
   return (
-    <div className="w-full pb-xl animate-fade-in flex flex-col gap-xl">
-      
-      {/* Header */}
-      <section className="flex flex-col gap-xs">
-        <h1 className="font-display text-display text-primary leading-none tracking-tighter">Practice Interview Setup</h1>
-        <p className="font-body-lg text-body-lg text-secondary">Choose the job role and company you are applying for, and set up your practice session.</p>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
-        
-        {/* Main Config Column */}
-        <div className="lg:col-span-8 flex flex-col gap-lg">
-          
-          {/* Target Parameters */}
-          <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-            <div className="flex justify-between items-start border-b border-outline-variant pb-md">
-              <h2 className="font-headline-md text-headline-md text-primary">Job Details</h2>
-              <span className="material-symbols-outlined text-[24px] text-secondary">work</span>
-            </div>
-
-            <div className="flex flex-col gap-xl">
-              {/* Role */}
-              <div className="flex flex-col gap-md">
-                <label className="font-label-bold text-label-sm text-secondary uppercase tracking-widest pl-1">Job Position</label>
-                <div className="relative group">
-                  <span className="material-symbols-outlined absolute left-md top-1/2 -translate-y-1/2 text-secondary group-focus-within:text-primary transition-colors text-[18px]">search</span>
-                  <input
-                    className="w-full bg-surface-container-lowest border border-outline-variant rounded-pebble py-md pl-12 pr-lg font-body-md text-body-md text-primary outline-none focus:border-primary transition-colors"
-                    placeholder="e.g. Principal Architect"
-                    value={selectedRole}
-                    onChange={(e) => setSelectedRole(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-sm">
-                  {POPULAR_ROLES.map(role => (
-                    <button
-                      key={role}
-                      onClick={() => setSelectedRole(role)}
-                      className={`px-md py-xs rounded-full text-label-sm font-label-bold uppercase tracking-widest border transition-all ${
-                        selectedRole === role 
-                          ? 'bg-primary text-on-primary border-primary' 
-                          : 'bg-surface text-secondary border-outline-variant hover:border-primary hover:text-primary'
-                      }`}
-                    >
-                      {role}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Company */}
-              <div className="flex flex-col gap-md">
-                <label className="font-label-bold text-label-sm text-secondary uppercase tracking-widest pl-1">Company Name</label>
-                <div className="relative group">
-                  <span className="material-symbols-outlined absolute left-md top-1/2 -translate-y-1/2 text-secondary group-focus-within:text-primary transition-colors text-[18px]">apartment</span>
-                  <input
-                    className="w-full bg-surface-container-lowest border border-outline-variant rounded-pebble py-md pl-12 pr-lg font-body-md text-body-md text-primary outline-none focus:border-primary transition-colors"
-                    placeholder="e.g. OpenAI"
-                    value={selectedCompany}
-                    onChange={(e) => setSelectedCompany(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-sm">
-                  {POPULAR_COMPANIES.map(company => (
-                    <button
-                      key={company}
-                      onClick={() => setSelectedCompany(company)}
-                      className={`px-md py-xs rounded-full text-label-sm font-label-bold uppercase tracking-widest border transition-all ${
-                        selectedCompany === company 
-                          ? 'bg-primary text-on-primary border-primary' 
-                          : 'bg-surface text-secondary border-outline-variant hover:border-primary hover:text-primary'
-                      }`}
-                    >
-                      {company}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </article>
-
-          {/* Persona & Intensity Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
-            {/* Interviewer Persona */}
-            <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-              <div className="flex justify-between items-start border-b border-outline-variant pb-md">
-                <h2 className="font-headline-md text-headline-md text-primary">Interview Style</h2>
-                <span className="material-symbols-outlined text-[24px] text-secondary">psychology</span>
-              </div>
-              <div className="flex flex-col gap-sm">
-                {[
-                  { id: 'analytical', icon: 'analytics', label: 'Technical', desc: 'Technical questions' },
-                  { id: 'challenging', icon: 'gavel', label: 'Challenging', desc: 'Tough questions' },
-                  { id: 'conversational', icon: 'handshake', label: 'Casual', desc: 'Conversational' },
-                ].map((p) => {
-                  const isSelected = selectedPersona === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      onClick={() => setSelectedPersona(p.id)}
-                      className={`w-full flex items-center gap-lg p-md rounded-pebble text-left transition-all border ${
-                        isSelected 
-                          ? 'bg-primary text-on-primary border-primary' 
-                          : 'bg-surface-container-lowest text-primary border-outline-variant hover:border-primary'
-                      }`}
-                    >
-                      <span className={`material-symbols-outlined text-[20px] ${isSelected ? 'text-on-primary' : 'text-secondary'}`}>{p.icon}</span>
-                      <div className="flex flex-col gap-0">
-                        <h3 className="font-label-bold text-sm leading-none">{p.label}</h3>
-                        <p className={`text-[10px] font-bold uppercase tracking-widest ${isSelected ? 'text-on-primary/60' : 'text-secondary'}`}>{p.desc}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </article>
-
-            {/* Rigor Intensity */}
-            <article className="bg-surface-container-low border border-outline-variant rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg">
-              <div className="flex justify-between items-start border-b border-outline-variant pb-md">
-                <h2 className="font-headline-md text-headline-md text-primary">Difficulty</h2>
-                <span className="material-symbols-outlined text-[24px] text-secondary">tune</span>
-              </div>
-              <div className="flex flex-col gap-xl py-lg">
-                <div className="flex flex-col gap-sm">
-                  <input
-                    type="range"
-                    max={5}
-                    min={1}
-                    value={rigorLevel}
-                    onChange={(e) => setRigorLevel(Number(e.target.value))}
-                    className="w-full h-1 bg-outline-variant rounded-full appearance-none cursor-pointer accent-primary"
-                  />
-                  <div className="flex justify-between text-[10px] font-bold text-secondary uppercase tracking-widest">
-                    <span>Easy</span>
-                    <span>Hard</span>
-                  </div>
-                </div>
-                <div className="flex flex-col gap-sm">
-                  <div className="flex justify-between items-center">
-                    <p className="font-label-bold text-sm text-primary">Difficulty Level</p>
-                    <span className="font-display text-2xl font-bold text-primary">{rigorLevel}</span>
-                  </div>
-                  <p className="text-[10px] font-bold text-secondary uppercase tracking-widest">{rigorLabels[rigorLevel-1]}</p>
-                </div>
-              </div>
-            </article>
+    <>
+      <PageHeading
+        kicker="Practice / Configuration"
+        title="Set up your round."
+        description="Choose the kind of practice you need today. Roundcraft generates a structured round based on these inputs."
+      />
+      {sessionId && status === 'active' && (
+        <div className="notice row between" style={{ marginBottom: 18 }}>
+          <span>You have a saved practice session.</span>
+          <div className="row">
+            <Link className="button secondary" to="/interview/session">
+              Resume round
+            </Link>
+            <button className="button ghost" onClick={reset}>
+              Leave session
+            </button>
           </div>
         </div>
-
-        {/* Sidebar Summary & Action */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-32 flex flex-col gap-lg">
-          <article className="bg-primary text-on-primary rounded-pebble p-lg md:p-xl lg:p-container-padding flex flex-col gap-lg shadow-lg">
-            <h3 className="font-headline-md text-headline-md italic">Practice Summary</h3>
-            
-            <div className="flex flex-col gap-lg border-t border-on-primary/10 pt-lg">
-              {[
-                { label: 'Position', val: selectedRole },
-                { label: 'Company', val: selectedCompany },
-                { label: 'Style', val: selectedPersona.toUpperCase() },
-                { label: 'Difficulty', val: rigorLabels[rigorLevel-1] }
-              ].map((item, i) => (
-                <div key={i} className="flex flex-col gap-0">
-                  <span className="text-on-primary/60 font-label-bold text-[9px] uppercase tracking-widest">{item.label}</span>
-                  <span className="font-label-bold text-sm">{item.val}</span>
+      )}
+      <form className="grid-two" onSubmit={begin}>
+        <div className="stack">
+          <Panel title="01 / Interview target">
+            <div className="stack">
+              <label className="field">
+                <span>Target role</span>
+                <input
+                  required
+                  maxLength={120}
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  placeholder="Software Engineer"
+                  disabled={loading}
+                />
+              </label>
+              <label className="field">
+                <span>Company</span>
+                <input
+                  required
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="e.g. Google, or General practice"
+                  maxLength={120}
+                  disabled={loading}
+                />
+              </label>
+              {targetRoles.length > 0 && (
+                <div className="tags">
+                  {targetRoles.map((r) => (
+                    <button type="button" className="tag" onClick={() => setRole(r)} key={r}>
+                      {r}
+                    </button>
+                  ))}
                 </div>
+              )}
+              {skills.length > 0 && (
+                <Consent checked={includeSkills} onChange={setIncludeSkills}>
+                  Include the {skills.length} extracted resume skills in this practice request.
+                </Consent>
+              )}
+            </div>
+          </Panel>
+          <Panel title="02 / Interview style" note="Choose how questions are framed.">
+            <div className="choice-grid">
+              {styles.map((s) => (
+                <button
+                  type="button"
+                  className="choice"
+                  key={s.id}
+                  aria-pressed={persona === s.id}
+                  onClick={() => setPersona(s.id)}
+                  disabled={loading}
+                >
+                  <strong>{s.title}</strong>
+                  <small>{s.detail}</small>
+                </button>
               ))}
             </div>
-
-            <button
-              onClick={handleStart}
-              disabled={loading}
-              className="w-full bg-on-primary text-primary font-label-bold text-label-bold py-md rounded-pebble flex items-center justify-center gap-sm active:scale-95 transition-all disabled:opacity-50"
-            >
-              {loading ? <span className="material-symbols-outlined animate-spin text-[20px]">sync</span> : <span className="material-symbols-outlined text-[20px]">arrow_forward</span>}
-              {loading ? 'Loading...' : 'Start Practice'}
-            </button>
-          </article>
-        </aside>
-      </div>
-    </div>
+          </Panel>
+          <Panel title="03 / Difficulty">
+            <div className="segmented">
+              {['Intro', 'Foundation', 'Standard', 'Advanced', 'Expert'].map((s, i) => (
+                <button
+                  type="button"
+                  aria-pressed={rigor === i + 1}
+                  key={s}
+                  onClick={() => setRigor(i + 1)}
+                  disabled={loading}
+                >
+                  {i + 1} · {s}
+                </button>
+              ))}
+            </div>
+          </Panel>
+        </div>
+        <div className="stack">
+          <Panel title="Session settings">
+            <ul className="feature-list">
+              <li>
+                <Icon name="clock" />
+                <div>
+                  <strong>{strictTiming ? 'Timed questions' : 'Flexible timing'}</strong>
+                  <p>
+                    {strictTiming
+                      ? 'Timer prompts you to conclude when the question time expires.'
+                      : 'Use the suggested time as a guide, without a cutoff.'}
+                  </p>
+                </div>
+              </li>
+              <li>
+                <Icon name="volume" />
+                <div>
+                  <strong>{audioFeedback ? 'Audio feedback on' : 'Text feedback'}</strong>
+                  <p>
+                    Change your default preferences in{' '}
+                    <Link className="text-link" to="/settings">
+                      Settings
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </li>
+              <li>
+                <Icon name="practice" />
+                <div>
+                  <strong>Structured practice</strong>
+                  <p>
+                    Questions are generated for this session. You can answer, skip and review the
+                    round.
+                  </p>
+                </div>
+              </li>
+            </ul>
+          </Panel>
+          <Panel title="Ready to practice?">
+            <div className="stack">
+              <Consent checked={consent} onChange={setConsent}>
+                I agree to send these interview settings, selected skills and the answers I submit
+                to the configured model provider for practice and feedback.
+              </Consent>
+              <p className="helper">
+                Do not include confidential information.{' '}
+                <Link className="text-link" to="/privacy">
+                  Data processing details
+                </Link>
+                .
+              </p>
+              {error && <Notice kind="error">{error}</Notice>}
+              {loading ? (
+                <Loading label="Generating questions…" />
+              ) : (
+                <button className="button" disabled={!consent || !role.trim() || !company.trim()}>
+                  Generate practice session <Icon name="arrow" />
+                </button>
+              )}
+            </div>
+          </Panel>
+        </div>
+      </form>
+    </>
   );
 }
